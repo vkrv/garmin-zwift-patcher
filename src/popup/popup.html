@@ -32,15 +32,34 @@
           </div>
           <fieldset class="modes">
             <legend>Mode</legend>
-            <label><input type="radio" name="mode" value="replace" checked /> Replace original (upload, rename, then delete original)</label>
-            <label><input type="radio" name="mode" value="keep" /> Keep both (upload patched copy, keep original)</label>
-            <label><input type="radio" name="mode" value="download" /> Download patched .fit only (no changes on Garmin)</label>
+            <label class="mode">
+              <input type="radio" name="mode" value="download" checked />
+              <span class="mode-text">
+                <span class="mode-title">Download only</span>
+                <span class="mode-sub">Save the patched .fit; nothing changes on Garmin</span>
+              </span>
+            </label>
+            <label class="mode">
+              <input type="radio" name="mode" value="keep" />
+              <span class="mode-text">
+                <span class="mode-title">Keep both</span>
+                <span class="mode-sub">Upload the patched copy and keep the original</span>
+              </span>
+            </label>
+            <label class="mode mode-warn">
+              <input type="radio" name="mode" value="replace" />
+              <span class="mode-text">
+                <span class="mode-title">Replace original <span class="pill pill-warn">Deletes original</span></span>
+                <span class="mode-sub warn">Deletes original after upload + rename succeed</span>
+              </span>
+            </label>
           </fieldset>
           <div id="activity-list" class="list"></div>
-          <div class="row">
+          <div class="row actions">
             <button id="patch-selected" class="primary" disabled>Patch selected</button>
-            <span id="garmin-status" class="muted"></span>
+            <span id="patch-hint" class="hint">Click “Scan recent rides” to find Zwift rides</span>
           </div>
+          <div id="garmin-status" class="status" role="status" aria-live="polite"></div>
           <ul id="results" class="results"></ul>
         </div>
       </section>
@@ -55,35 +74,42 @@
       </section>
 
       <section id="tab-device" class="tab">
-        <div class="card">
-          <h2>Current target device</h2>
-          <p id="device-current" class="muted">Not configured</p>
+        <div class="card saved-device">
+          <span class="saved-label">Saved device</span>
+          <p id="device-current" class="saved-value">Not configured</p>
         </div>
-        <div class="card">
-          <h2>1. Auto-detect from Garmin Connect</h2>
-          <p class="muted">Reads product, unit ID and firmware from one of your own native Garmin activities.</p>
+        <div class="seg" role="tablist" aria-label="Device setup method">
+          <button type="button" role="tab" data-setup="auto" class="active" aria-selected="true">Auto-detect</button>
+          <button type="button" role="tab" data-setup="file" aria-selected="false">Drop .fit</button>
+          <button type="button" role="tab" data-setup="manual" aria-selected="false">Preset &amp; Manual</button>
+        </div>
+        <div class="card setup-pane" data-setup-pane="auto">
+          <h2>Auto-detect from Garmin Connect</h2>
+          <p class="muted small">Reads product, unit ID and firmware from one of your own native Garmin activities. Needs a signed-in connect.garmin.com tab.</p>
           <button id="detect-btn" class="primary">Auto-detect my device</button>
-          <p id="detect-status" class="muted"></p>
+          <p id="detect-status" class="status"></p>
         </div>
-        <div class="card">
-          <h2>2. Drop a reference native Garmin .fit / .zip</h2>
+        <div class="card setup-pane hidden" data-setup-pane="file">
+          <h2>Drop a reference native Garmin .fit / .zip</h2>
           <div id="ref-dropzone" class="dropzone small" tabindex="0">
             <span>Drop a file recorded by your Garmin device</span>
             <input id="ref-file" type="file" accept=".fit,.zip" hidden />
           </div>
-          <p id="ref-status" class="muted"></p>
+          <p id="ref-status" class="status"></p>
         </div>
-        <div class="card">
-          <h2>3. Preset or manual entry</h2>
+        <div class="card setup-pane hidden" data-setup-pane="manual">
+          <h2>Preset or manual entry</h2>
           <label>Garmin model
             <select id="preset-select"></select>
           </label>
-          <label>Product ID <input id="product-input" type="number" min="0" max="65535" /></label>
-          <label>Unit ID / serial number <input id="serial-input" type="number" min="0" max="4294967295" /></label>
-          <label>Firmware version <input id="fw-input" type="text" placeholder="e.g. 28.08" /></label>
-          <label>Label (optional) <input id="label-input" type="text" /></label>
+          <div class="grid2">
+            <label>Product ID <input id="product-input" type="number" min="0" max="65535" /></label>
+            <label>Unit ID / serial <input id="serial-input" type="number" min="0" max="4294967295" /></label>
+            <label>Firmware <input id="fw-input" type="text" placeholder="e.g. 28.08" /></label>
+            <label>Label (optional) <input id="label-input" type="text" /></label>
+          </div>
           <button id="save-manual" class="primary">Save device</button>
-          <p id="manual-status" class="muted"></p>
+          <p id="manual-status" class="status"></p>
         </div>
       </section>
     </main>

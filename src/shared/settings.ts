@@ -13,7 +13,8 @@ export interface Settings {
   mode: PatchMode;
 }
 
-export const DEFAULT_SETTINGS: Settings = { profile: null, mode: 'replace' };
+/** Safe default: download the patched .fit only, never change anything on Garmin Connect. */
+export const DEFAULT_SETTINGS: Settings = { profile: null, mode: 'download' };
 
 const KEY = 'gzp.settings.v1';
 

@@ -1,0 +1,41 @@
+{
+  "name": "Garmin Zwift Patcher",
+  "shortDescription": "Make Zwift & virtual rides count toward Garmin Connect badges and challenges — in two clicks, 100% locally in your browser.",
+  "amoSummary": "Make your Zwift and virtual cycling rides count toward Garmin Connect badges and monthly challenges — in two clicks, 100% locally in your browser. Only the FIT file's device metadata changes to match your Garmin device.",
+  "description": "Make your Zwift and virtual cycling rides count toward Garmin Connect badges and monthly challenges — in two clicks, 100% locally in your browser.\n\nWHY IT WORKS\nGarmin Connect leaves third-party virtual rides, such as those uploaded by Zwift, out of many badges and monthly challenges. Garmin Zwift Patcher updates only the device metadata in the ride's FIT file (manufacturer, product, serial number and firmware) so it matches your own Garmin watch or bike computer. All GPS, power, heart rate, cadence and lap data stays intact, and the file size never changes.\n\nHOW TO USE IT\n1. Pick your Garmin device once. In Device Setup, click Auto-detect to read it from any of your native Garmin rides, drop a .fit/.zip recorded by your device, or choose from 39 Garmin presets.\n2. Open Garmin Connect (connect.garmin.com/app/activities) and click the extension icon, or click the in-page \"Patch Zwift Rides\" button.\n3. Select your Zwift rides and patch. Choose Download only (default, safest — saves the patched .fit and changes nothing on Garmin), Keep both (uploads the patched copy and keeps the original), or Replace original (uploads and renames the patched copy, then deletes the original only after both succeed).\n\nOn a single activity page, the in-page \"Patch to Garmin Device\" button patches just that ride.\n\nWORKS OFFLINE TOO\nDrop any .fit or .zip file into the Offline Patcher tab to patch it locally. You get a before/after table of the changed metadata with CRC checks, and the patched file downloads straight away. No network requests are made.\n\nSAFE & PRIVATE BY DESIGN\n- Native Garmin rides are detected and skipped automatically.\n- Patched files are re-verified (checksums and patched fields) before they are saved or uploaded.\n- In Replace mode, the original is kept if the upload or rename fails.\n- No external servers, no accounts, no analytics, no telemetry.\n- Your device profile and mode preference stay in local extension storage. No credentials are ever requested, read or stored.\n- Free and open source (MIT) on GitHub: https://github.com/vkrv/garmin-zwift-patcher\n\nGarmin Zwift Patcher is an independent project and is not affiliated with, endorsed by, or sponsored by Garmin or Zwift.",
+  "category": "Sports / Health & fitness (or Tools)",
+  "language": "en",
+  "singlePurpose": "Garmin Zwift Patcher has one purpose: to rewrite the device metadata of Zwift and other virtual cycling FIT files so the rides are recorded as coming from the user's own Garmin device. It does this from the Garmin Connect website (scan, patch, upload, rename and optionally replace the original activity) or offline from a local .fit/.zip file, using a Garmin device profile the user configures in the extension.",
+  "permissionsJustification": {
+    "storage": "Stores only the user's chosen Garmin device profile (product ID, serial/unit number, firmware version, optional label) and the preferred patch mode locally in chrome.storage.local / browser.storage.local, so they persist between sessions. Nothing is synced or transmitted.",
+    "activeTab": "Used to check whether the currently active tab is a connect.garmin.com page, so the popup can show the Garmin Connect scanning and patching controls or otherwise prompt the user to open Garmin Connect.",
+    "hostPermissions": "https://connect.garmin.com/* is required to add the in-page patching controls to Garmin Connect pages and to call Garmin Connect's own activity endpoints on the user's behalf within their existing signed-in session: list recent activities, download the original FIT file, read device details from one of the user's native Garmin activities, upload the patched FIT file, rename it, and (only in Replace mode, after upload and rename succeed) delete the original Zwift entry. No other hosts are accessed."
+  },
+  "dataUsageDisclosure": {
+    "collectsUserData": false,
+    "statement": "The extension does not collect or transmit any user data to the developer or third parties. Certify: no data collected; does not sell or transfer data; not used for purposes unrelated to the single purpose; not used for creditworthiness or lending."
+  },
+  "privacyPolicyUrl": "https://github.com/vkrv/garmin-zwift-patcher/blob/main/PRIVACY.md",
+  "homepageUrl": "https://github.com/vkrv/garmin-zwift-patcher",
+  "supportUrl": "https://github.com/vkrv/garmin-zwift-patcher/issues",
+  "amoBuildInstructions": "Requires Node.js 22 and npm. From the root of the source archive run: npm ci && npm run build. The Firefox build output is written to dist/firefox (the packaged zip is release/garmin-zwift-patcher-firefox.zip). The Chrome build is written to dist/chrome. No other build steps, network services or code generation are involved; the bundled libraries are esbuild output of the TypeScript sources in src/ plus the fflate dependency.",
+  "assets": {
+    "screenshots": [
+      "store-assets/screenshot-1-garmin-connect.png",
+      "store-assets/screenshot-2-device-setup.png",
+      "store-assets/screenshot-3-offline-patcher.png",
+      "store-assets/screenshot-4-inpage-panel.png"
+    ],
+    "smallPromoTile": "store-assets/promo-small-440x280.png",
+    "icon": "icons/icon-128.png",
+    "chromePackage": "release/garmin-zwift-patcher-chrome.zip",
+    "firefoxPackage": "release/garmin-zwift-patcher-firefox.zip",
+    "amoSourceArchive": "release/garmin-zwift-patcher-source.zip"
+  },
+  "screenshotCaptions": [
+    "Make Zwift rides count for Garmin badges — scan, select, patch",
+    "Set up your Garmin device in 10 seconds: auto-detect, drop a file, or pick a preset",
+    "Patch .fit or .zip files 100% offline, with a before/after check",
+    "One-click “Patch Zwift Rides” panel right inside Garmin Connect"
+  ]
+}

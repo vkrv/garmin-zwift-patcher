@@ -31,3 +31,47 @@ export function formatDuration(seconds?: number): string {
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }
+
+type Child = Node | string | null | undefined | false;
+
+export interface ElProps {
+  class?: string;
+  text?: string;
+  title?: string;
+  attrs?: Record<string, string>;
+}
+
+/** Create an element safely (no HTML parsing). Strings become text nodes. */
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (props.class) node.className = props.class;
+  if (props.text !== undefined) node.textContent = props.text;
+  if (props.title !== undefined) node.title = props.title;
+  for (const [k, v] of Object.entries(props.attrs ?? {})) node.setAttribute(k, v);
+  appendChildren(node, children);
+  return node;
+}
+
+export function appendChildren(parent: Node, children: Child[]): void {
+  for (const c of children) {
+    if (c === null || c === undefined || c === false) continue;
+    parent.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+}
+
+/** Replace all children of a node (safe alternative to assigning markup strings). */
+export function setChildren(parent: Element, ...children: Child[]): void {
+  parent.replaceChildren();
+  appendChildren(parent, children);
+}
+
+export type StatusKind = 'muted' | 'ok' | 'error';
+
+/** Show a status message; errors render as a red banner, never as muted grey text. */
+export function setStatus(node: HTMLElement, text: string, kind: StatusKind = 'muted'): void {
+  node.textContent = text;
+  node.classList.remove('muted', 'ok', 'error');
+  if (text) node.classList.add(kind);
+  if (kind === 'error' && text) node.setAttribute('role', 'alert');
+  else node.removeAttribute('role');
+}

@@ -1,11 +1,11 @@
 import { inspectFit } from '../fit/inspect';
-import { decodeSoftwareVersion, encodeSoftwareVersion, patchFit } from '../fit/patch';
+import { AlreadyGarminError, decodeSoftwareVersion, encodeSoftwareVersion, patchFit } from '../fit/patch';
 import { extractFit } from '../fit/zip';
 import { GARMIN_DEVICE_PRESETS, presetName } from '../garmin/devices';
 import { profileFromReferenceFile } from '../garmin/detect';
 import type { ActivitySummary } from '../garmin/api';
 import { describeProfile, loadSettings, saveSettings, type PatchMode, type Settings, type StoredProfile } from '../shared/settings';
-import { downloadBytes, escapeHtml, formatDistance, formatDuration, readFileBytes } from '../shared/dom';
+import { downloadBytes, el, formatDistance, formatDuration, readFileBytes, setChildren, setStatus } from '../shared/dom';
 import type { ContentRequest, ContentResponse } from '../shared/messages';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -13,6 +13,7 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 let settings: Settings;
 let garminTabId: number | null = null;
 let activities: ActivitySummary[] = [];
+let scanned = false;
 
 type TabsApi = {
   query(q: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>>;
@@ -34,7 +35,9 @@ async function sendToGarmin<T extends ContentResponse>(msg: ContentRequest): Pro
 
 function setProfileSummary() {
   $('#profile-summary').textContent = describeProfile(settings.profile);
-  $('#device-current').textContent = describeProfile(settings.profile);
+  const cur = $('#device-current');
+  cur.textContent = settings.profile ? describeProfile(settings.profile) : 'Not configured — choose a method below';
+  cur.classList.toggle('unset', !settings.profile);
 }
 
 function setupTabs() {
@@ -46,8 +49,20 @@ function setupTabs() {
   });
 }
 
+function setupMethodTabs() {
+  document.querySelectorAll<HTMLButtonElement>('.seg button[data-setup]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll<HTMLButtonElement>('.seg button[data-setup]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+        b.setAttribute('aria-selected', String(b === btn));
+      });
+      document.querySelectorAll<HTMLElement>('.setup-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.setupPane !== btn.dataset.setup));
+    });
+  });
+}
+
 function selectedMode(): PatchMode {
-  return (document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value as PatchMode) ?? 'replace';
+  return (document.querySelector<HTMLInputElement>('input[name="mode"]:checked')?.value as PatchMode) ?? 'download';
 }
 
 // ---------- Garmin Connect tab ----------
@@ -55,20 +70,28 @@ function selectedMode(): PatchMode {
 function renderActivities() {
   const list = $('#activity-list');
   if (!activities.length) {
-    list.innerHTML = '<p class="muted">No Zwift / virtual rides found in the scanned activities.</p>';
-    return;
+    setChildren(list, el('p', { class: 'muted', text: 'No Zwift / virtual rides found in the scanned activities.' }));
+  } else {
+    setChildren(
+      list,
+      ...activities.map((a, i) => {
+        const cb = el('input', { attrs: { type: 'checkbox', 'data-idx': String(i) } });
+        cb.checked = true;
+        cb.addEventListener('change', updatePatchButton);
+        return el(
+          'label',
+          { class: 'activity' },
+          cb,
+          el('span', { class: 'title', text: String(a.activityName ?? '') }),
+          el('span', {
+            class: 'meta muted',
+            text: `${String(a.startTimeLocal ?? '')} · ${formatDistance(a.distance)} · ${formatDuration(a.duration)}`,
+          }),
+        );
+      }),
+    );
   }
-  list.innerHTML = activities
-    .map(
-      (a, i) => `<label class="activity">
-        <input type="checkbox" data-idx="${i}" checked />
-        <span class="title">${escapeHtml(String(a.activityName ?? ''))}</span>
-        <span class="meta muted">${escapeHtml(String(a.startTimeLocal ?? ''))} · ${formatDistance(a.distance)} · ${formatDuration(a.duration)}</span>
-      </label>`,
-    )
-    .join('');
   updatePatchButton();
-  list.querySelectorAll('input[type="checkbox"]').forEach((c) => c.addEventListener('change', updatePatchButton));
 }
 
 function selectedActivities(): ActivitySummary[] {
@@ -78,7 +101,17 @@ function selectedActivities(): ActivitySummary[] {
 }
 
 function updatePatchButton() {
-  ($('#patch-selected') as HTMLButtonElement).disabled = selectedActivities().length === 0;
+  const btn = $('#patch-selected') as HTMLButtonElement;
+  const hint = $('#patch-hint');
+  const n = selectedActivities().length;
+  let reason = '';
+  if (!settings.profile) reason = 'Set up your Garmin device in Device Setup first';
+  else if (!scanned) reason = 'Click “Scan recent rides” to find Zwift rides';
+  else if (!activities.length) reason = 'No Zwift rides found to patch';
+  else if (n === 0) reason = 'Select at least one Zwift ride';
+  btn.disabled = reason !== '';
+  hint.textContent = reason;
+  btn.title = reason;
 }
 
 function appendResult(text: string, cls = '') {
@@ -90,16 +123,18 @@ function appendResult(text: string, cls = '') {
 
 async function scan() {
   const status = $('#garmin-status');
-  status.textContent = 'Scanning…';
+  setStatus(status, 'Scanning…');
   try {
     const limit = Number(($('#scan-limit') as HTMLSelectElement).value) || 50;
     const res = await sendToGarmin<ContentResponse>({ type: 'gzp:list', limit });
     if (!res.ok) throw new Error(res.error);
     activities = (res.activities ?? []) as ActivitySummary[];
+    scanned = true;
     renderActivities();
-    status.textContent = `${activities.length} candidate ride${activities.length === 1 ? '' : 's'} found`;
+    setStatus(status, `${activities.length} candidate ride${activities.length === 1 ? '' : 's'} found`, activities.length ? 'ok' : 'muted');
   } catch (e) {
-    status.textContent = e instanceof Error ? e.message : String(e);
+    setStatus(status, e instanceof Error ? e.message : String(e), 'error');
+    updatePatchButton();
   }
 }
 
@@ -107,15 +142,15 @@ async function patchSelected() {
   const chosen = selectedActivities();
   if (!chosen.length) return;
   if (!settings.profile) {
-    $('#garmin-status').textContent = 'Configure your target device in Device Setup first.';
+    setStatus($('#garmin-status'), 'Set up your Garmin device in Device Setup first.', 'error');
     return;
   }
   const mode = selectedMode();
   if (mode === 'replace' && !confirm(`Replace ${chosen.length} ride(s)? The patched copy is uploaded and renamed first; the original Zwift entry is deleted only after that succeeds.`)) return;
   await saveSettings({ mode });
-  $('#results').innerHTML = '';
+  $('#results').replaceChildren();
   ($('#patch-selected') as HTMLButtonElement).disabled = true;
-  $('#garmin-status').textContent = 'Working…';
+  setStatus($('#garmin-status'), 'Working…');
   try {
     const res = await sendToGarmin<ContentResponse>({
       type: 'gzp:process',
@@ -123,13 +158,16 @@ async function patchSelected() {
       mode,
     });
     if (!res.ok) throw new Error(res.error);
+    let anyBad = false;
     for (const r of res.results ?? []) {
       if (r.patchedBytes && r.patchedFilename) downloadBytes(new Uint8Array(r.patchedBytes), r.patchedFilename);
+      if (r.status === 'failed' || r.status === 'partial') anyBad = true;
       appendResult(`${r.activityName}: ${r.status} — ${r.message}`, r.status);
     }
-    $('#garmin-status').textContent = 'Done.';
+    if (anyBad) setStatus($('#garmin-status'), 'Finished with errors — see the results below.', 'error');
+    else setStatus($('#garmin-status'), 'Done.', 'ok');
   } catch (e) {
-    $('#garmin-status').textContent = e instanceof Error ? e.message : String(e);
+    setStatus($('#garmin-status'), e instanceof Error ? e.message : String(e), 'error');
   } finally {
     updatePatchButton();
   }
@@ -142,6 +180,7 @@ async function detectGarminTab() {
       garminTabId = tab.id;
       $('#garmin-panel').classList.remove('hidden');
       $('#garmin-not-on-site').classList.add('hidden');
+      updatePatchButton();
       return;
     }
   } catch {
@@ -154,32 +193,57 @@ async function detectGarminTab() {
 
 // ---------- Offline patcher ----------
 
+function offlineTable(before: ReturnType<typeof inspectFit>, after: ReturnType<typeof inspectFit>): HTMLTableElement {
+  const rows: Array<[string, unknown, unknown]> = [
+    ['Manufacturer', before.manufacturer, after.manufacturer],
+    ['Product', before.product, after.product],
+    ['Serial', before.serialNumber, after.serialNumber],
+    ['Software', decodeSoftwareVersion(before.softwareVersion), decodeSoftwareVersion(after.softwareVersion)],
+    ['CRC valid', before.fileCrcValid, after.fileCrcValid && after.headerCrcValid],
+  ];
+  return el(
+    'table',
+    {},
+    el('tr', {}, el('th'), el('th', { text: 'Before' }), el('th', { text: 'After' })),
+    ...rows.map(([k, b, a]) => el('tr', {}, el('td', { text: k }), el('td', { text: String(b) }), el('td', { text: String(a) }))),
+  );
+}
+
 async function patchOfflineFile(file: File) {
   const out = $('#offline-result');
   out.classList.remove('hidden');
-  out.innerHTML = '<p class="muted">Patching…</p>';
+  setChildren(out, el('p', { class: 'muted', text: 'Patching…' }));
   try {
-    if (!settings.profile) throw new Error('Configure your target device in Device Setup first.');
+    if (!settings.profile) throw new Error('Set up your Garmin device in Device Setup first.');
     const bytes = await readFileBytes(file);
     const { fit, entryName } = extractFit(bytes);
     const before = inspectFit(fit);
+    if (before.isGarmin) throw new AlreadyGarminError();
     const patched = patchFit(fit, settings.profile);
     const after = inspectFit(patched.bytes);
     const nameBase = (entryName ?? file.name).replace(/\.(fit|zip)$/i, '');
     const filename = `${nameBase}_garmin.fit`;
     downloadBytes(patched.bytes, filename);
-    out.innerHTML = `<p><strong>Patched ${escapeHtml(file.name)}</strong> → downloaded <code>${escapeHtml(filename)}</code></p>
-      <table>
-        <tr><th></th><th>Before</th><th>After</th></tr>
-        <tr><td>Manufacturer</td><td>${before.manufacturer}</td><td>${after.manufacturer}</td></tr>
-        <tr><td>Product</td><td>${before.product}</td><td>${after.product}</td></tr>
-        <tr><td>Serial</td><td>${before.serialNumber}</td><td>${after.serialNumber}</td></tr>
-        <tr><td>Software</td><td>${decodeSoftwareVersion(before.softwareVersion)}</td><td>${decodeSoftwareVersion(after.softwareVersion)}</td></tr>
-        <tr><td>CRC valid</td><td>${before.fileCrcValid}</td><td>${after.fileCrcValid && after.headerCrcValid}</td></tr>
-      </table>
-      <p class="muted">${patched.changedFields.length} metadata fields changed; file size unchanged (${patched.bytes.length} bytes).</p>`;
+    setChildren(
+      out,
+      el('p', {}, el('strong', { text: `Patched ${file.name}` }), ` → downloaded `, el('code', { text: filename })),
+      offlineTable(before, after),
+      el('p', { class: 'muted', text: `${patched.changedFields.length} metadata fields changed; file size unchanged (${patched.bytes.length} bytes).` }),
+    );
   } catch (e) {
-    out.innerHTML = `<p class="error">${escapeHtml(e instanceof Error ? e.message : String(e))}</p>`;
+    if (e instanceof AlreadyGarminError) {
+      setChildren(
+        out,
+        el(
+          'div',
+          { class: 'refusal', attrs: { role: 'status' } },
+          el('p', { class: 'refusal-title', text: 'This is already a native Garmin ride — nothing to patch.' }),
+          el('p', { class: 'refusal-detail muted' }, el('code', { text: 'file_id.manufacturer = 1' }), ` · ${file.name}`),
+        ),
+      );
+      return;
+    }
+    setChildren(out, el('div', { class: 'status error', text: e instanceof Error ? e.message : String(e), attrs: { role: 'alert' } }));
   }
 }
 
@@ -223,19 +287,20 @@ async function storeProfile(p: StoredProfile, statusSel: string, note = '') {
   settings = await saveSettings({ profile: p });
   setProfileSummary();
   fillProfileForm(p);
-  $(statusSel).textContent = `Saved: ${describeProfile(p)}${note ? ' — ' + note : ''}`;
+  setStatus($(statusSel), `Saved: ${describeProfile(p)}${note ? ' — ' + note : ''}`, 'ok');
+  updatePatchButton();
 }
 
 async function detectFromGarmin() {
   const status = $('#detect-status');
-  status.textContent = 'Looking for a native Garmin activity…';
+  setStatus(status, 'Looking for a native Garmin activity…');
   try {
     const res = await sendToGarmin<ContentResponse>({ type: 'gzp:detect' });
     if (!res.ok) throw new Error(res.error);
     if (!res.profile) throw new Error('Detection returned no profile');
     await storeProfile(res.profile, '#detect-status', `from activity "${res.sourceActivityName ?? ''}"`);
   } catch (e) {
-    status.textContent = e instanceof Error ? e.message : String(e);
+    setStatus(status, e instanceof Error ? e.message : String(e), 'error');
   }
 }
 
@@ -244,7 +309,7 @@ async function loadReference(file: File) {
     const p = profileFromReferenceFile(await readFileBytes(file));
     await storeProfile({ ...p, source: 'file' }, '#ref-status');
   } catch (e) {
-    $('#ref-status').textContent = e instanceof Error ? e.message : String(e);
+    setStatus($('#ref-status'), e instanceof Error ? e.message : String(e), 'error');
   }
 }
 
@@ -262,15 +327,17 @@ async function saveManual() {
     if (!Number.isInteger(serialNumber) || serialNumber < 0 || serialNumber > 0xffffffff) throw new Error('Serial number must be a 32-bit unsigned integer.');
     await storeProfile(p, '#manual-status');
   } catch (e) {
-    $('#manual-status').textContent = e instanceof Error ? e.message : String(e);
+    setStatus($('#manual-status'), e instanceof Error ? e.message : String(e), 'error');
   }
 }
 
 function setupPresets() {
   const sel = $('#preset-select') as HTMLSelectElement;
-  sel.innerHTML =
-    '<option value="">— choose a model —</option>' +
-    GARMIN_DEVICE_PRESETS.map((d) => `<option value="${d.product}">${escapeHtml(d.name)} (${d.product})</option>`).join('');
+  setChildren(
+    sel,
+    el('option', { text: '— choose a model —', attrs: { value: '' } }),
+    ...GARMIN_DEVICE_PRESETS.map((d) => el('option', { text: `${d.name} (${d.product})`, attrs: { value: String(d.product) } })),
+  );
   sel.addEventListener('change', () => {
     if (!sel.value) return;
     ($('#product-input') as HTMLInputElement).value = sel.value;
@@ -282,11 +349,17 @@ function setupPresets() {
 async function init() {
   settings = await loadSettings();
   setupTabs();
+  setupMethodTabs();
   setupPresets();
   setProfileSummary();
   fillProfileForm(settings.profile);
   const modeRadio = document.querySelector<HTMLInputElement>(`input[name="mode"][value="${settings.mode}"]`);
   if (modeRadio) modeRadio.checked = true;
+  document.querySelectorAll<HTMLInputElement>('input[name="mode"]').forEach((r) =>
+    r.addEventListener('change', () => {
+      if (r.checked) void saveSettings({ mode: r.value as PatchMode }).then((s) => (settings = s));
+    }),
+  );
 
   await detectGarminTab();
   $('#scan-btn').addEventListener('click', scan);

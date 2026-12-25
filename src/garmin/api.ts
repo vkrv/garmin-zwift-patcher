@@ -67,13 +67,15 @@ export class GarminClient {
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
     const h: Record<string, string> = {
-      NK: 'NT',
-      'X-Requested-With': 'XMLHttpRequest',
       Accept: 'application/json, text/javascript, */*; q=0.01',
       ...extra,
     };
-    const csrf = readCookie('connect-csrf-token') ?? readCookie('CSRF-TOKEN');
+    // Garmin Connect requires these on every /gc-api request (GET, POST, PUT, DELETE).
+    h['NK'] = 'NT';
+    h['X-Requested-With'] = 'XMLHttpRequest';
+    const csrf = readCsrfToken();
     if (csrf) h['connect-csrf-token'] = csrf;
+    else delete h['connect-csrf-token'];
     return h;
   }
 
@@ -81,10 +83,18 @@ export class GarminClient {
     const res = await this.fetchFn(this.baseUrl + path, {
       credentials: 'include',
       ...init,
-      headers: { ...this.headers(extraHeaders), ...((init.headers as Record<string, string>) ?? {}) },
+      headers: { ...((init.headers as Record<string, string>) ?? {}), ...this.headers(extraHeaders) },
     });
-    if (res.status === 401 || res.status === 403) {
-      throw new GarminApiError('Not signed in to Garmin Connect (or session expired). Reload the page and sign in.', res.status);
+    if (res.status === 401) {
+      throw new GarminApiError('Not signed in to Garmin Connect (HTTP 401). Sign in and try again.', 401);
+    }
+    if (res.status === 403) {
+      throw new GarminApiError(
+        readCsrfToken()
+          ? 'Garmin Connect rejected the request (HTTP 403). Reload the page or sign in again.'
+          : 'Garmin Connect rejected the request (HTTP 403 — missing CSRF token). Reload connect.garmin.com and try again.',
+        403,
+      );
     }
     return res;
   }
@@ -239,7 +249,27 @@ function summarize(text: string): string {
 function readCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
   const m = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '=([^;]*)'));
-  return m ? decodeURIComponent(m[1]) : null;
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]) || null;
+  } catch {
+    return m[1] || null;
+  }
+}
+
+/**
+ * Garmin Connect keeps its CSRF token in <meta name="csrf-token"> in document.head
+ * (not in cookies). Read it from the meta tag first, then fall back to cookies.
+ */
+export function readCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const meta = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')?.trim();
+    if (meta) return meta;
+  } catch {
+    /* no DOM query support */
+  }
+  return readCookie('connect-csrf-token') ?? readCookie('CSRF-TOKEN');
 }
 
 /** Heuristic: is this activity list entry a Zwift / virtual ride candidate? */
