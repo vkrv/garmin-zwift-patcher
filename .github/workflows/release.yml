@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create/publish (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG:-v1.0.0}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "Tag must start with 'v': $TAG" >&2; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
+
+      - name: Build clean source archive (for Firefox AMO reviewers)
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir -p release
+          # Archive the tagged commit if the tag already exists, otherwise the checked-out commit.
+          if git rev-parse -q --verify "refs/tags/$TAG^{commit}" >/dev/null; then
+            SRC="refs/tags/$TAG"
+          else
+            SRC="HEAD"
+          fi
+          git archive --format=zip --prefix=garmin-zwift-patcher/ "$SRC" \
+            -- . ':(exclude)node_modules' ':(exclude)dist' ':(exclude)release' ':(exclude).git' \
+            > release/garmin-zwift-patcher-source.zip
+          unzip -l release/garmin-zwift-patcher-source.zip
+          if unzip -Z1 release/garmin-zwift-patcher-source.zip | grep -Eq '(^|/)(node_modules|dist|release|\.git)(/|$)'; then
+            echo "Source archive contains excluded paths" >&2; exit 1
+          fi
+
+      - name: Verify release assets
+        run: |
+          ls -la release/
+          for f in garmin-zwift-patcher-chrome.zip garmin-zwift-patcher-firefox.zip garmin-zwift-patcher-source.zip; do
+            test -s "release/$f" || { echo "Missing release/$f" >&2; exit 1; }
+          done
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Garmin Zwift Patcher ${{ steps.tag.outputs.tag }}
+          fail_on_unmatched_files: true
+          files: |
+            release/garmin-zwift-patcher-chrome.zip
+            release/garmin-zwift-patcher-firefox.zip
+            release/garmin-zwift-patcher-source.zip
+          body: |
+            ## Garmin Zwift Patcher ${{ steps.tag.outputs.tag }}
+
+            Free, open-source, privacy-first Manifest V3 browser extension that patches Zwift and other virtual cycling rides inside Garmin Connect so they are recorded as coming from your own Garmin device and count toward Garmin badges and challenges.
+
+            ### Downloads
+            - **garmin-zwift-patcher-chrome.zip** — Chrome / Edge / Brave. Unzip, open `chrome://extensions`, enable *Developer mode*, click *Load unpacked* and select the folder.
+            - **garmin-zwift-patcher-firefox.zip** — Firefox. Load temporarily via `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on…*.
+            - **garmin-zwift-patcher-source.zip** — clean source code (no `node_modules`, `dist` or build output) for reviewers. Build with Node.js 22: `npm ci && npm run build` (output in `dist/chrome` and `dist/firefox`).
+
+            ### Highlights
+            - Rewrites only the 10 device metadata fields of the FIT file and recomputes the header and file CRCs; file size and all telemetry stay unchanged.
+            - Three ways to set your target device: auto-detect from one of your native Garmin rides, drop a reference Garmin `.fit`/`.zip`, or pick from 39 Garmin presets.
+            - Modes: *Replace original* (the original is deleted only after the patched upload and rename succeed), *Keep both*, or *Download patched .fit only*.
+            - Offline Patcher tab patches local `.fit`/`.zip` files entirely in the browser.
+            - Native Garmin files are never patched.
+            - No servers, no accounts, no analytics, no AI. See [PRIVACY.md](https://github.com/vkrv/garmin-zwift-patcher/blob/main/PRIVACY.md).
