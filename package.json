@@ -1,0 +1,25 @@
+{
+  "name": "garmin-zwift-patcher",
+  "version": "1.0.0",
+  "description": "Privacy-first Manifest V3 browser extension that patches Zwift / virtual rides inside Garmin Connect so they count toward Garmin badges and challenges.",
+  "scripts": {
+    "build": "node scripts/make-icons.mjs && node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/firefox-webext-browser": "^143.0.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  }
+}

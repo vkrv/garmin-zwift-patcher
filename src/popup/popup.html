@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Garmin Zwift Patcher</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="top">
+      <img src="icons/icon-32.png" alt="" width="24" height="24" />
+      <div>
+        <h1>Garmin Zwift Patcher</h1>
+        <p id="profile-summary" class="muted">Loading…</p>
+      </div>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="garmin" class="active">Garmin Connect</button>
+      <button role="tab" data-tab="offline">Offline Patcher</button>
+      <button role="tab" data-tab="device">Device Setup</button>
+    </nav>
+
+    <main>
+      <section id="tab-garmin" class="tab active">
+        <div id="garmin-not-on-site" class="notice hidden">
+          Open <a href="https://connect.garmin.com/app/activities" target="_blank" rel="noopener">connect.garmin.com</a> in this tab, sign in, then open this popup again.
+        </div>
+        <div id="garmin-panel" class="hidden">
+          <div class="row">
+            <button id="scan-btn" class="primary">Scan recent rides</button>
+            <label class="inline">Show <select id="scan-limit"><option>25</option><option selected>50</option><option>100</option></select></label>
+          </div>
+          <fieldset class="modes">
+            <legend>Mode</legend>
+            <label><input type="radio" name="mode" value="replace" checked /> Replace original (upload, rename, then delete original)</label>
+            <label><input type="radio" name="mode" value="keep" /> Keep both (upload patched copy, keep original)</label>
+            <label><input type="radio" name="mode" value="download" /> Download patched .fit only (no changes on Garmin)</label>
+          </fieldset>
+          <div id="activity-list" class="list"></div>
+          <div class="row">
+            <button id="patch-selected" class="primary" disabled>Patch selected</button>
+            <span id="garmin-status" class="muted"></span>
+          </div>
+          <ul id="results" class="results"></ul>
+        </div>
+      </section>
+
+      <section id="tab-offline" class="tab">
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <strong>Drop a .fit or .zip file here</strong>
+          <span class="muted">or click to choose a file. Everything happens locally — no network requests.</span>
+          <input id="offline-file" type="file" accept=".fit,.zip" hidden />
+        </div>
+        <div id="offline-result" class="card hidden"></div>
+      </section>
+
+      <section id="tab-device" class="tab">
+        <div class="card">
+          <h2>Current target device</h2>
+          <p id="device-current" class="muted">Not configured</p>
+        </div>
+        <div class="card">
+          <h2>1. Auto-detect from Garmin Connect</h2>
+          <p class="muted">Reads product, unit ID and firmware from one of your own native Garmin activities.</p>
+          <button id="detect-btn" class="primary">Auto-detect my device</button>
+          <p id="detect-status" class="muted"></p>
+        </div>
+        <div class="card">
+          <h2>2. Drop a reference native Garmin .fit / .zip</h2>
+          <div id="ref-dropzone" class="dropzone small" tabindex="0">
+            <span>Drop a file recorded by your Garmin device</span>
+            <input id="ref-file" type="file" accept=".fit,.zip" hidden />
+          </div>
+          <p id="ref-status" class="muted"></p>
+        </div>
+        <div class="card">
+          <h2>3. Preset or manual entry</h2>
+          <label>Garmin model
+            <select id="preset-select"></select>
+          </label>
+          <label>Product ID <input id="product-input" type="number" min="0" max="65535" /></label>
+          <label>Unit ID / serial number <input id="serial-input" type="number" min="0" max="4294967295" /></label>
+          <label>Firmware version <input id="fw-input" type="text" placeholder="e.g. 28.08" /></label>
+          <label>Label (optional) <input id="label-input" type="text" /></label>
+          <button id="save-manual" class="primary">Save device</button>
+          <p id="manual-status" class="muted"></p>
+        </div>
+      </section>
+    </main>
+    <footer class="muted">Runs locally in your browser. No analytics, no third-party servers.</footer>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
