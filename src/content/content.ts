@@ -1,9 +1,10 @@
 import { GarminClient, isZwiftCandidate, type ActivitySummary } from '../garmin/api';
 import { detectDeviceFromGarmin } from '../garmin/detect';
-import { processActivity, type PatchMode, type PipelineResult } from '../garmin/pipeline';
+import { processActivity, type PatchMode, type PipelineProgress, type PipelineResult } from '../garmin/pipeline';
 import { describeProfile, loadSettings, onSettingsChanged, saveSettings, type Settings } from '../shared/settings';
 import { downloadBytes, el, formatDistance, formatDuration, setChildren, setStatus } from '../shared/dom';
 import type { ContentRequest, ContentResponse, SerializedResult } from '../shared/messages';
+import { finalStatusLabel, isBadStatus, summaryLabel, type RunProgress } from '../shared/progress';
 
 const client = new GarminClient();
 let settings: Settings;
@@ -71,40 +72,93 @@ function isNativeGarminActivity(a: ActivitySummary): boolean {
 }
 
 function serialize(r: PipelineResult): SerializedResult {
-  const { patchedBytes, ...rest } = r;
-  return patchedBytes ? { ...rest, patchedBytes: Array.from(patchedBytes) } : rest;
+  const { patchedBytes, backupBytes, ...rest } = r;
+  const out: SerializedResult = { ...rest };
+  if (patchedBytes) out.patchedBytes = Array.from(patchedBytes);
+  if (backupBytes) out.backupBytes = Array.from(backupBytes);
+  return out;
 }
 
-async function runMany(
-  acts: ActivitySummary[],
-  mode: PatchMode,
-  onProgress: (text: string) => void,
-  onResult: (r: PipelineResult) => void,
-): Promise<PipelineResult[]> {
+interface RunHooks {
+  /** A pipeline step started for ride `index` (1-based) of `total`. */
+  onStep?: (p: PipelineProgress, index: number, total: number, activity: ActivitySummary) => void;
+  /** Ride `index` (1-based) of `total` finished. */
+  onResult?: (r: PipelineResult, index: number, total: number) => void;
+}
+
+async function runMany(acts: ActivitySummary[], mode: PatchMode, hooks: RunHooks = {}): Promise<PipelineResult[]> {
   if (!settings.profile) throw new Error('No target device configured. Open the extension popup → Device Setup.');
   const out: PipelineResult[] = [];
-  for (let i = 0; i < acts.length; i++) {
+  const total = acts.length;
+  for (let i = 0; i < total; i++) {
     const a = acts[i];
-    const r = await processActivity(
-      client,
-      a,
-      settings.profile,
-      mode,
-      (p) => onProgress(`[${i + 1}/${acts.length}] ${a.activityName}: ${p.message}`),
-    );
+    const r = await processActivity(client, a, settings.profile, mode, (p) => hooks.onStep?.(p, i + 1, total, a));
     if (r.patchedBytes && r.patchedFilename) downloadBytes(r.patchedBytes, r.patchedFilename);
+    if (r.backupBytes && r.backupFilename) downloadBytes(r.backupBytes, r.backupFilename);
     out.push(r);
-    onResult(r);
+    hooks.onResult?.(r, i + 1, total);
   }
   return out;
+}
+
+// ---------------- live per-ride status rows (in-page panel) ----------------
+
+type RowKind = 'working' | 'ok' | 'error' | 'warn';
+
+/** Status element under each ride shown in the currently open panel, keyed by activity id. */
+let panelRideRows = new Map<number, HTMLElement>();
+
+function setRideRow(activityId: number, text: string, kind: RowKind): void {
+  const node = panelRideRows.get(activityId);
+  if (!node) return;
+  node.textContent = text;
+  node.className = 'ride-status ' + kind;
+}
+
+function rowKindFor(status: PipelineResult['status']): RowKind {
+  if (isBadStatus(status)) return 'error';
+  if (status === 'skipped') return 'warn';
+  return 'ok';
+}
+
+/** Hooks that keep the open panel's ride rows and summary line up to date. */
+function panelHooks(
+  summary: (text: string) => void,
+  onResult?: (r: PipelineResult) => void,
+): RunHooks {
+  return {
+    onStep: (p, index, total) => {
+      setRideRow(p.activityId, p.message, 'working');
+      summary(summaryLabel(index, total, p.message));
+    },
+    onResult: (r, index, total) => {
+      const label = finalStatusLabel(r.status);
+      setRideRow(r.activityId, isBadStatus(r.status) || r.status === 'skipped' ? `${label} — ${r.message}` : label, rowKindFor(r.status));
+      summary(summaryLabel(index, total, `${r.activityName}: ${label}`));
+      onResult?.(r);
+    },
+  };
 }
 
 // ---------------- messaging (popup) ----------------
 
 const runtime = ((globalThis as unknown as { browser?: { runtime?: unknown }; chrome?: { runtime?: unknown } }).browser ??
   (globalThis as unknown as { chrome?: { runtime?: unknown } }).chrome)?.runtime as
-  | { onMessage: { addListener(fn: (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => boolean | void): void } }
+  | {
+      onMessage: { addListener(fn: (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => boolean | void): void };
+      sendMessage?(msg: unknown): Promise<unknown> | void;
+    }
   | undefined;
+
+/** Send a live progress update to the extension popup (ignored when the popup is closed). */
+function broadcastProgress(update: RunProgress): void {
+  try {
+    const sent = runtime?.sendMessage?.(update);
+    if (sent && typeof (sent as Promise<unknown>).catch === 'function') (sent as Promise<unknown>).catch(() => {});
+  } catch {
+    /* popup closed */
+  }
+}
 
 async function handleMessage(msg: ContentRequest): Promise<ContentResponse> {
   settings = await loadSettings();
@@ -121,7 +175,45 @@ async function handleMessage(msg: ContentRequest): Promise<ContentResponse> {
     case 'gzp:process': {
       const acts: ActivitySummary[] = [];
       for (const id of msg.ids) acts.push(await findActivity(id));
-      const results = await runMany(acts, msg.mode, () => {}, () => {});
+      const runId = msg.runId;
+      const panel = panelHooks((t) => {
+        const node = document.getElementById(HOST_ID)?.shadowRoot?.querySelector<HTMLElement>('.progress');
+        if (node) setStatus(node, t);
+      });
+      for (const a of acts) setRideRow(Number(a.activityId), 'Queued…', 'working');
+      const results = await runMany(acts, msg.mode, {
+        onStep: (p, index, total, a) => {
+          panel.onStep?.(p, index, total, a);
+          if (runId) {
+            broadcastProgress({
+              type: 'gzp:progress',
+              runId,
+              activityId: p.activityId,
+              index,
+              total,
+              activityName: String(a.activityName ?? ''),
+              step: p.step,
+              message: p.message,
+            });
+          }
+        },
+        onResult: (r, index, total) => {
+          panel.onResult?.(r, index, total);
+          if (runId) {
+            broadcastProgress({
+              type: 'gzp:progress',
+              runId,
+              activityId: r.activityId,
+              index,
+              total,
+              activityName: r.activityName,
+              step: 'result',
+              message: finalStatusLabel(r.status),
+              status: r.status,
+            });
+          }
+        },
+      });
       return { ok: true, results: results.map(serialize) };
     }
     default:
@@ -165,7 +257,7 @@ const CSS = `
   .mode-warn:has(input:checked) { background: #fff4ed; }
   .mode-text { display: flex; flex-direction: column; min-width: 0; }
   .mode-title { font-weight: 700; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
-  .mode-sub { font-size: 12px; color: #667085; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mode-sub { font-size: 12px; color: #667085; overflow-wrap: anywhere; word-break: break-word; }
   .mode-sub.warn { color: #b54708; }
   .pill { display: inline-block; font-size: 10.5px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 999px; white-space: nowrap; }
   .pill-warn { background: #fef0c7; color: #93370d; border: 1px solid #f7d58a; }
@@ -179,13 +271,20 @@ const CSS = `
   .badge.zwift { background: #eef5fd; color: #0b4f96; border: 1px solid #cfe0f5; }
   .hint { font-size: 12px; color: #667085; }
   .hint:empty { display: none; }
-  .status { margin: 6px 0; font-size: 12.5px; }
+  .ride-status { display: block; grid-column: 2; margin-top: 3px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
+  .ride-card .ride-status { grid-column: auto; }
+  .ride-status:empty { display: none; }
+  .ride-status.working { color: #0b4f96; }
+  .ride-status.ok { color: #067647; }
+  .ride-status.warn { color: #b54708; }
+  .ride-status.error { color: #b42318; }
+  .status { margin: 6px 0; font-size: 12.5px; overflow-wrap: anywhere; word-break: break-word; }
   .status:empty { display: none; }
   .status.ok { color: #067647; }
   .status.error { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; border-left: 4px solid #d92d20;
     border-radius: 6px; padding: 7px 10px; font-weight: 600; }
   ul.results { list-style: none; padding: 0; margin: 8px 0; }
-  ul.results li { padding: 4px 0; border-bottom: 1px solid #f0f2f6; }
+  ul.results li { padding: 4px 0; border-bottom: 1px solid #f0f2f6; overflow-wrap: anywhere; word-break: break-word; }
   li.failed, li.partial { color: #b42318; }
   li.replaced, li.kept-both, li.downloaded { color: #067647; }
   li.skipped { color: #b54708; }
@@ -238,7 +337,7 @@ function renderFab() {
 const MODE_OPTIONS: Array<{ value: PatchMode; title: string; sub: string; warn?: boolean }> = [
   { value: 'download', title: 'Download only', sub: 'Save the patched .fit; nothing changes on Garmin' },
   { value: 'keep', title: 'Keep both', sub: 'Upload the patched copy and keep the original' },
-  { value: 'replace', title: 'Replace original', sub: 'Deletes original after upload + rename succeed', warn: true },
+  { value: 'replace', title: 'Replace original', sub: 'Replaces original with verified patched copy (auto-restores on error)', warn: true },
 ];
 
 function modeFieldset(name: string): HTMLFieldSetElement {
@@ -282,7 +381,7 @@ async function openPanel(singleIds: number[] | null) {
   const go = el('button', { class: 'primary go', text: single ? 'Patch this ride' : 'Patch selected' }) as HTMLButtonElement;
   go.disabled = true;
   const hint = el('span', { class: 'hint' });
-  const progress = el('div', { class: 'status muted' });
+  const progress = el('div', { class: 'status muted progress', attrs: { role: 'status', 'aria-live': 'polite' } });
   const results = el('ul', { class: 'results' });
 
   const panel = el(
@@ -298,6 +397,12 @@ async function openPanel(singleIds: number[] | null) {
   let singleNative = false;
   let loadFailed = false;
   let busy = false;
+  panelRideRows = new Map<number, HTMLElement>();
+  const rideStatus = (a: ActivitySummary) => {
+    const node = el('span', { class: 'ride-status' });
+    panelRideRows.set(Number(a.activityId), node);
+    return node;
+  };
 
   const selected = (): ActivitySummary[] => {
     if (single) return singleNative || loadFailed ? [] : items;
@@ -329,6 +434,7 @@ async function openPanel(singleIds: number[] | null) {
         { class: 'ride-card' },
         el('div', { class: 'name', text: String(a.activityName ?? '') }),
         el('div', { class: 'meta', text: rideMeta(a) }),
+        rideStatus(a),
         singleNative
           ? el('div', { class: 'badge native', text: 'Already recorded by a Garmin device — nothing to patch' })
           : el('div', {
@@ -346,7 +452,7 @@ async function openPanel(singleIds: number[] | null) {
           const cb = el('input', { attrs: { type: 'checkbox', 'data-idx': String(i) } });
           cb.checked = true;
           cb.addEventListener('change', refreshGo);
-          return el('label', { class: 'activity' }, cb, el('span', { text: String(a.activityName ?? '') }), el('span', { class: 'meta', text: rideMeta(a) }));
+          return el('label', { class: 'activity' }, cb, el('span', { text: String(a.activityName ?? '') }), el('span', { class: 'meta', text: rideMeta(a) }), rideStatus(a));
         }),
       );
     }
@@ -354,7 +460,7 @@ async function openPanel(singleIds: number[] | null) {
   };
 
   const scan = async () => {
-    setStatus(status, 'Loading…');
+    setStatus(status, singleIds ? 'Loading ride…' : 'Scanning recent rides…');
     loadFailed = false;
     try {
       if (singleIds) {
@@ -385,24 +491,31 @@ async function openPanel(singleIds: number[] | null) {
     const mode = (panel.querySelector<HTMLInputElement>('input[name="gzp-mode"]:checked')?.value as PatchMode) ?? 'download';
     if (
       mode === 'replace' &&
-      !confirm('Replace ' + chosen.length + ' ride(s)? Originals are deleted only after the patched copy is uploaded and renamed.')
+      !confirm('Replace ' + chosen.length + ' ride(s)? The patched file is verified first. If Garmin rejects it as a duplicate, the original is removed and the patched copy is uploaded; if that upload fails, the original is restored automatically.')
     )
       return;
     settings = await saveSettings({ mode });
     busy = true;
     go.disabled = true;
     results.replaceChildren();
-    setStatus(progress, '');
+    for (const node of panelRideRows.values()) {
+      node.textContent = '';
+      node.className = 'ride-status';
+    }
+    for (const a of chosen) setRideRow(Number(a.activityId), 'Queued…', 'working');
+    setStatus(progress, summaryLabel(1, chosen.length, 'Starting…'));
     try {
       let anyBad = false;
       await runMany(
         chosen,
         mode,
-        (t) => setStatus(progress, t),
-        (r) => {
-          if (r.status === 'failed' || r.status === 'partial') anyBad = true;
-          results.appendChild(el('li', { class: r.status, text: r.activityName + ': ' + r.status + ' — ' + r.message }));
-        },
+        panelHooks(
+          (t) => setStatus(progress, t),
+          (r) => {
+            if (r.status === 'failed' || r.status === 'partial') anyBad = true;
+            results.appendChild(el('li', { class: r.status, text: r.activityName + ': ' + r.status + ' — ' + r.message }));
+          },
+        ),
       );
       if (anyBad) setStatus(progress, 'Finished with errors — see the results below.', 'error');
       else setStatus(progress, 'Done. Reload the page to see the updated activity list.', 'ok');

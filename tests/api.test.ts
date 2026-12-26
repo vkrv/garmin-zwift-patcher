@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { GarminClient, GarminApiError, readCsrfToken } from '../src/garmin/api';
+import { GarminClient, GarminApiError, dateWindowForStartTime, parseUploadResult, readCsrfToken } from '../src/garmin/api';
 import { DEFAULT_SETTINGS, loadSettings } from '../src/shared/settings';
 
 type Call = { url: string; init: RequestInit; headers: Record<string, string> };
@@ -131,5 +131,266 @@ describe('default settings', () => {
   it("defaults the patch mode to 'download' (safe: never deletes rides)", async () => {
     expect(DEFAULT_SETTINGS.mode).toBe('download');
     expect((await loadSettings()).mode).toBe('download');
+  });
+});
+
+describe('GarminApiError duplicate detection and clean messages', () => {
+  const dupBody = JSON.stringify({
+    detailedImportResult: {
+      uploadId: 1,
+      successes: [],
+      failures: [{ messages: [{ code: 202, content: 'Duplicate Activity' }] }],
+    },
+  });
+
+  it('marks HTTP 409 as a duplicate and uses Garmin failure content instead of raw JSON', async () => {
+    const c = new GarminClient({ fetchFn: async () => new Response(dupBody, { status: 409 }) });
+    try {
+      await c.uploadFit(new Uint8Array([1, 2, 3]), 'a.fit');
+      throw new Error('expected duplicate');
+    } catch (e) {
+      const err = e as GarminApiError;
+      expect(err).toBeInstanceOf(GarminApiError);
+      expect(err.status).toBe(409);
+      expect(err.isDuplicate).toBe(true);
+      expect(err.message).toContain('Duplicate Activity');
+      expect(err.message).not.toContain('detailedImportResult');
+      expect(err.message).not.toContain('{');
+    }
+  });
+
+  it('marks Garmin failure code 202 / Duplicate Activity as a duplicate even without HTTP 409', async () => {
+    const c = new GarminClient({ fetchFn: async () => new Response(dupBody, { status: 200 }) });
+    try {
+      await c.uploadFit(new Uint8Array([1, 2, 3]), 'a.fit');
+      throw new Error('expected duplicate');
+    } catch (e) {
+      const err = e as GarminApiError;
+      expect(err).toBeInstanceOf(GarminApiError);
+      expect(err.isDuplicate).toBe(true);
+      expect(err.message).toContain('Duplicate Activity');
+      expect(err.message).not.toContain('detailedImportResult');
+    }
+  });
+
+  it('does not append raw JSON when Garmin returns an unstructured JSON error', async () => {
+    const c = new GarminClient({
+      fetchFn: async () => new Response(JSON.stringify({ detailedImportResult: { failures: [] }, noise: 'x'.repeat(40) }), { status: 500 }),
+    });
+    try {
+      await c.listActivities();
+      throw new Error('expected failure');
+    } catch (e) {
+      const err = e as GarminApiError;
+      expect(err.message).toContain('HTTP 500');
+      expect(err.message).not.toContain('detailedImportResult');
+      expect(err.message).not.toContain('{');
+      expect(err.isDuplicate).toBe(false);
+    }
+  });
+});
+
+describe('stored patch mode migration', () => {
+  it("keeps a previously stored 'keep' mode", async () => {
+    (globalThis as unknown as { chrome?: unknown }).chrome = {
+      storage: {
+        local: {
+          async get() {
+            return { 'gzp.settings.v1': { profile: null, mode: 'keep' } };
+          },
+          async set() {},
+        },
+      },
+    };
+    try {
+      const { loadSettings } = await import('../src/shared/settings');
+      expect((await loadSettings()).mode).toBe('keep');
+    } finally {
+      delete (globalThis as unknown as { chrome?: unknown }).chrome;
+    }
+  });
+});
+
+describe('asynchronous upload status and duplicate activity id', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+  const creationDate = '2026-12-26 20:42:12.345 GMT';
+  const creationDateMs = Date.parse(creationDate);
+  const uploadId = 520290770474;
+
+  it('polls /upload/status/{creationDateMs}/{uploadId} after HTTP 202 and returns internalId', async () => {
+    const calls: string[] = [];
+    const c = new GarminClient({
+      sleep: async () => {},
+      fetchFn: async (url) => {
+        calls.push(url);
+        if (url.includes('/upload/status/')) {
+          return json({ detailedImportResult: { successes: [{ internalId: 4242 }], failures: [] } });
+        }
+        return json(
+          {
+            detailedImportResult: {
+              uploadId,
+              creationDate,
+              successes: [],
+              failures: [],
+            },
+          },
+          202,
+        );
+      },
+    });
+    expect(await c.uploadFit(new Uint8Array([1, 2, 3]), 'a.fit')).toBe(4242);
+    expect(calls.some((u) => u === `/gc-api/upload-service/upload/status/${creationDateMs}/${uploadId}`)).toBe(true);
+    expect(calls.some((u) => u === `/gc-api/upload-service/upload/status/${uploadId}`)).toBe(false);
+  });
+
+  it('falls back to listActivities when the status endpoint returns 404', async () => {
+    const calls: string[] = [];
+    const c = new GarminClient({
+      sleep: async () => {},
+      fetchFn: async (url) => {
+        calls.push(url);
+        if (url.includes('/upload/status/')) return new Response('', { status: 404 });
+        if (url.includes('/activitylist-service/')) {
+          return json([
+            { activityId: 100, activityName: 'Zwift - Test', startTimeLocal: '2026-12-20 07:15:00.0' },
+            { activityId: 555, activityName: 'Zwift - Test', startTimeLocal: '2026-12-20 07:15:00.123' },
+            { activityId: 9, activityName: 'Other', startTimeLocal: '2026-12-21 08:00:00' },
+          ]);
+        }
+        return json(
+          { detailedImportResult: { uploadId, creationDate, successes: [], failures: [] } },
+          202,
+        );
+      },
+    });
+    const id = await c.uploadFit(new Uint8Array([1, 2, 3]), 'a.fit', {
+      matchStartTimeLocal: '2026-12-20 07:15:00',
+      excludeIds: new Set([100]),
+    });
+    expect(id).toBe(555);
+    expect(calls.filter((u) => u.includes('/upload/status/'))).toHaveLength(1);
+    expect(calls.some((u) => u.includes('limit=25'))).toBe(true);
+  });
+
+  it('checks listActivities after a couple of empty status responses', async () => {
+    let statusCalls = 0;
+    const c = new GarminClient({
+      sleep: async () => {},
+      fetchFn: async (url) => {
+        if (url.includes('/upload/status/')) {
+          statusCalls++;
+          return json({ detailedImportResult: { successes: [], failures: [] } });
+        }
+        if (url.includes('/activitylist-service/')) {
+          return json([{ activityId: 777, activityName: 'Patched', startTimeLocal: '2026-12-20 07:15:00' }]);
+        }
+        return json({ detailedImportResult: { uploadId, creationDate, successes: [], failures: [] } }, 202);
+      },
+    });
+    expect(
+      await c.uploadFit(new Uint8Array([1]), 'a.fit', {
+        matchStartTimeLocal: '2026-12-20T07:15:00.000',
+        excludeIds: new Set([100]),
+      }),
+    ).toBe(777);
+    expect(statusCalls).toBeGreaterThanOrEqual(3);
+  });
+
+  it('extracts duplicateActivityId from HTTP 409 failures[0].internalId', async () => {
+    const body = {
+      detailedImportResult: {
+        uploadId: 1,
+        successes: [],
+        failures: [{ internalId: 25514888269, messages: [{ code: 202, content: 'Duplicate Activity' }] }],
+      },
+    };
+    const c = new GarminClient({ fetchFn: async () => json(body, 409) });
+    try {
+      await c.uploadFit(new Uint8Array([1]), 'a.fit');
+      throw new Error('expected duplicate');
+    } catch (e) {
+      const err = e as GarminApiError;
+      expect(err).toBeInstanceOf(GarminApiError);
+      expect(err.isDuplicate).toBe(true);
+      expect(err.duplicateActivityId).toBe(25514888269);
+      expect(err.message).not.toContain('{');
+    }
+  });
+});
+
+describe('date-range activity list fallback for older rides', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const creationDate = '2026-12-26 20:42:12.345 GMT';
+  const uploadId = 520290770474;
+
+  it('dateWindowForStartTime returns the ride date ±1 day across month and year boundaries', () => {
+    expect(dateWindowForStartTime('2026-11-29 19:38:29')).toEqual({ startDate: '2026-11-28', endDate: '2026-11-30' });
+    expect(dateWindowForStartTime('2026-11-29T19:38:29.0')).toEqual({ startDate: '2026-11-28', endDate: '2026-11-30' });
+    expect(dateWindowForStartTime('2026-12-01 00:10:00')).toEqual({ startDate: '2026-11-30', endDate: '2026-12-02' });
+    expect(dateWindowForStartTime('2026-01-01 08:00:00')).toEqual({ startDate: '2025-12-31', endDate: '2026-01-02' });
+    expect(dateWindowForStartTime('2024-02-29 08:00:00')).toEqual({ startDate: '2024-02-28', endDate: '2024-03-01' });
+    expect(dateWindowForStartTime('')).toBeNull();
+    expect(dateWindowForStartTime(undefined)).toBeNull();
+    expect(dateWindowForStartTime('not a date')).toBeNull();
+    expect(dateWindowForStartTime('2026-02-30 08:00:00')).toBeNull();
+  });
+
+  it('listActivities appends startDate and endDate only when provided', async () => {
+    const urls: string[] = [];
+    const c = new GarminClient({
+      fetchFn: async (url) => {
+        urls.push(url);
+        return json([]);
+      },
+    });
+    await c.listActivities(0, 25);
+    await c.listActivities(0, 25, { startDate: '2026-11-28', endDate: '2026-11-30' });
+    expect(urls[0]).toBe('/gc-api/activitylist-service/activities/search/activities?start=0&limit=25');
+    expect(urls[1]).toBe(
+      '/gc-api/activitylist-service/activities/search/activities?start=0&limit=25&startDate=2026-11-28&endDate=2026-11-30',
+    );
+  });
+
+  it('parses Garmin creationDate "YYYY-MM-DD HH:MM:SS.mmm GMT" into epoch ms', () => {
+    const parsed = parseUploadResult({ detailedImportResult: { uploadId, creationDate, successes: [], failures: [] } });
+    expect(parsed.uploadId).toBe(uploadId);
+    expect(parsed.creationDateMs).toBe(Date.UTC(2026, 11, 26, 20, 42, 12, 345));
+  });
+
+  it('finds an older uploaded ride by filtering the activity list to its date window', async () => {
+    const listUrls: string[] = [];
+    const c = new GarminClient({
+      sleep: async () => {},
+      fetchFn: async (url) => {
+        if (url.includes('/upload/status/')) return new Response('', { status: 404 });
+        if (url.includes('/activitylist-service/')) {
+          listUrls.push(url);
+          // Unfiltered list only contains the newest activities; the Nov 29 ride is only returned when filtered.
+          if (!url.includes('startDate=')) {
+            return json([{ activityId: 900, activityName: 'Recent', startTimeLocal: '2026-12-25 07:00:00' }]);
+          }
+          return json([
+            { activityId: 100, activityName: 'Zwift - Old', startTimeLocal: '2026-11-29 19:38:29' },
+            { activityId: 556, activityName: 'Zwift - Old', startTimeLocal: '2026-11-29 19:38:29.0' },
+          ]);
+        }
+        return json({ detailedImportResult: { uploadId, creationDate, successes: [], failures: [] } }, 202);
+      },
+    });
+    const id = await c.uploadFit(new Uint8Array([1, 2, 3]), 'a.fit', {
+      matchStartTimeLocal: '2026-11-29 19:38:29',
+      excludeIds: new Set([100]),
+    });
+    expect(id).toBe(556);
+    expect(listUrls.length).toBeGreaterThan(0);
+    for (const u of listUrls) {
+      expect(u).toContain('limit=25');
+      expect(u).toContain('startDate=2026-11-28');
+      expect(u).toContain('endDate=2026-11-30');
+    }
   });
 });

@@ -7,6 +7,7 @@ import type { ActivitySummary } from '../garmin/api';
 import { describeProfile, loadSettings, saveSettings, type PatchMode, type Settings, type StoredProfile } from '../shared/settings';
 import { downloadBytes, el, formatDistance, formatDuration, readFileBytes, setChildren, setStatus } from '../shared/dom';
 import type { ContentRequest, ContentResponse } from '../shared/messages';
+import { finalStatusLabel, isBadStatus, isRunProgress, newRunId, summaryLabel, type RunProgress } from '../shared/progress';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -14,13 +15,48 @@ let settings: Settings;
 let garminTabId: number | null = null;
 let activities: ActivitySummary[] = [];
 let scanned = false;
+/** Run id of the patch run started from this popup, while it is running. */
+let activeRunId: string | null = null;
+
+// ---------------- live per-ride status rows ----------------
+
+type RowKind = 'working' | 'ok' | 'error' | 'warn';
+const rideRows = new Map<number, HTMLElement>();
+
+function setRideRow(activityId: number, text: string, kind: RowKind): void {
+  const node = rideRows.get(activityId);
+  if (!node) return;
+  node.textContent = text;
+  node.className = 'ride-status ' + kind;
+}
+
+function rowKindFor(status: NonNullable<RunProgress['status']>): RowKind {
+  if (isBadStatus(status)) return 'error';
+  if (status === 'skipped') return 'warn';
+  return 'ok';
+}
+
+function onRunProgress(msg: unknown): void {
+  if (!isRunProgress(msg) || !activeRunId || msg.runId !== activeRunId) return;
+  if (msg.step === 'result' && msg.status) {
+    setRideRow(msg.activityId, msg.message || finalStatusLabel(msg.status), rowKindFor(msg.status));
+    setStatus($('#garmin-status'), summaryLabel(msg.index, msg.total, `${msg.activityName}: ${msg.message}`));
+    return;
+  }
+  setRideRow(msg.activityId, msg.message, 'working');
+  setStatus($('#garmin-status'), summaryLabel(msg.index, msg.total, msg.message));
+}
+
+type RuntimeApi = {
+  onMessage?: { addListener(fn: (msg: unknown, sender: unknown) => void): void };
+};
 
 type TabsApi = {
   query(q: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>>;
   sendMessage(tabId: number, msg: unknown): Promise<unknown>;
 };
 const ext = ((globalThis as unknown as { browser?: unknown; chrome?: unknown }).browser ??
-  (globalThis as unknown as { chrome?: unknown }).chrome) as { tabs: TabsApi };
+  (globalThis as unknown as { chrome?: unknown }).chrome) as { tabs: TabsApi; runtime?: RuntimeApi };
 
 async function sendToGarmin<T extends ContentResponse>(msg: ContentRequest): Promise<T> {
   if (garminTabId === null) throw new Error('Open connect.garmin.com in the active tab first.');
@@ -69,6 +105,7 @@ function selectedMode(): PatchMode {
 
 function renderActivities() {
   const list = $('#activity-list');
+  rideRows.clear();
   if (!activities.length) {
     setChildren(list, el('p', { class: 'muted', text: 'No Zwift / virtual rides found in the scanned activities.' }));
   } else {
@@ -78,6 +115,8 @@ function renderActivities() {
         const cb = el('input', { attrs: { type: 'checkbox', 'data-idx': String(i) } });
         cb.checked = true;
         cb.addEventListener('change', updatePatchButton);
+        const rowStatus = el('span', { class: 'ride-status' });
+        rideRows.set(Number(a.activityId), rowStatus);
         return el(
           'label',
           { class: 'activity' },
@@ -87,6 +126,7 @@ function renderActivities() {
             class: 'meta muted',
             text: `${String(a.startTimeLocal ?? '')} · ${formatDistance(a.distance)} · ${formatDuration(a.duration)}`,
           }),
+          rowStatus,
         );
       }),
     );
@@ -123,7 +163,7 @@ function appendResult(text: string, cls = '') {
 
 async function scan() {
   const status = $('#garmin-status');
-  setStatus(status, 'Scanning…');
+  setStatus(status, 'Scanning recent rides…');
   try {
     const limit = Number(($('#scan-limit') as HTMLSelectElement).value) || 50;
     const res = await sendToGarmin<ContentResponse>({ type: 'gzp:list', limit });
@@ -146,21 +186,31 @@ async function patchSelected() {
     return;
   }
   const mode = selectedMode();
-  if (mode === 'replace' && !confirm(`Replace ${chosen.length} ride(s)? The patched copy is uploaded and renamed first; the original Zwift entry is deleted only after that succeeds.`)) return;
+  if (mode === 'replace' && !confirm(`Replace ${chosen.length} ride(s)? The patched file is verified first. If Garmin rejects it as a duplicate, the original is removed and the patched copy is uploaded; if that upload fails, the original is restored automatically.`)) return;
   await saveSettings({ mode });
   $('#results').replaceChildren();
   ($('#patch-selected') as HTMLButtonElement).disabled = true;
-  setStatus($('#garmin-status'), 'Working…');
+  for (const node of rideRows.values()) {
+    node.textContent = '';
+    node.className = 'ride-status';
+  }
+  for (const a of chosen) setRideRow(Number(a.activityId), 'Queued…', 'working');
+  const runId = newRunId();
+  activeRunId = runId;
+  setStatus($('#garmin-status'), summaryLabel(1, chosen.length, 'Starting…'));
   try {
     const res = await sendToGarmin<ContentResponse>({
       type: 'gzp:process',
       ids: chosen.map((a) => Number(a.activityId)),
       mode,
+      runId,
     });
+    activeRunId = null; // ignore any late progress updates once the run has finished
     if (!res.ok) throw new Error(res.error);
     let anyBad = false;
     for (const r of res.results ?? []) {
       if (r.patchedBytes && r.patchedFilename) downloadBytes(new Uint8Array(r.patchedBytes), r.patchedFilename);
+      if (r.backupBytes && r.backupFilename) downloadBytes(new Uint8Array(r.backupBytes), r.backupFilename);
       if (r.status === 'failed' || r.status === 'partial') anyBad = true;
       appendResult(`${r.activityName}: ${r.status} — ${r.message}`, r.status);
     }
@@ -169,6 +219,7 @@ async function patchSelected() {
   } catch (e) {
     setStatus($('#garmin-status'), e instanceof Error ? e.message : String(e), 'error');
   } finally {
+    activeRunId = null;
     updatePatchButton();
   }
 }
@@ -293,7 +344,7 @@ async function storeProfile(p: StoredProfile, statusSel: string, note = '') {
 
 async function detectFromGarmin() {
   const status = $('#detect-status');
-  setStatus(status, 'Looking for a native Garmin activity…');
+  setStatus(status, 'Checking device profile…');
   try {
     const res = await sendToGarmin<ContentResponse>({ type: 'gzp:detect' });
     if (!res.ok) throw new Error(res.error);
@@ -347,6 +398,7 @@ function setupPresets() {
 }
 
 async function init() {
+  ext.runtime?.onMessage?.addListener((msg) => onRunProgress(msg));
   settings = await loadSettings();
   setupTabs();
   setupMethodTabs();

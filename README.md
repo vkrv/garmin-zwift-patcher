@@ -40,9 +40,14 @@ byte-for-byte identical to the Python output.
 ### Safety guards
 
 - A file whose `file_id.manufacturer` is already `1` (native Garmin) is **never patched**.
-- The original activity is deleted **only** in *Replace original* mode, and **only after**
-  the patched copy was uploaded successfully (a valid new activity id was returned) **and**
-  renamed to the original title. If upload or rename fails, the original stays.
+- *Replace original* first verifies the patched file locally. Garmin Connect rejects an
+  upload that has the same start time as an existing activity (HTTP 409 duplicate), so if
+  that happens the original is deleted and the patched copy is uploaded and renamed to the
+  original title and description. If the patched upload then fails, the original `.fit` is
+  uploaded again automatically. If that restore also fails, the original `.fit` is
+  downloaded to your computer so the ride is not lost.
+- *Keep both* uploads the patched copy and never deletes the original.
+- *Download only* never changes anything on Garmin Connect.
 - Patched files are re-verified (CRCs + patched fields) before upload.
 
 ## Install
@@ -110,9 +115,9 @@ Modes:
 
 | Mode | Behaviour |
 |---|---|
-| **Replace original** | Upload patched copy → rename it to the original title → delete the original (only if the previous steps succeeded). |
-| **Keep both** | Upload patched copy and rename it; keep the original. |
-| **Download patched .fit only** | Patch and download locally; nothing changes on Garmin Connect. |
+| **Download only** (default) | Patch and download locally; nothing changes on Garmin Connect. |
+| **Keep both** | Upload the patched copy, rename it to the original title, and keep the original ride. |
+| **Replace original** | Verify the patched file, then replace the original with it and restore the original title and description. If Garmin rejects the upload as a duplicate (HTTP 409) of the original ride itself, the original is deleted and the patched copy is uploaded. If that duplicate is a different activity that is already on Garmin Connect, the original is left untouched. If the patched upload fails after the original was removed, the original ride is restored automatically; if the restore also fails, the original `.fit` is downloaded as a backup. |
 
 ## Privacy
 

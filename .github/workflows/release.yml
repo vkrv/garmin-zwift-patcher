@@ -100,7 +100,7 @@ jobs:
             ### Highlights
             - Rewrites only the 10 device metadata fields of the FIT file and recomputes the header and file CRCs; file size and all telemetry stay unchanged.
             - Three ways to set your target device: auto-detect from one of your native Garmin rides, drop a reference Garmin `.fit`/`.zip`, or pick from 39 Garmin presets.
-            - Modes: *Replace original* (the original is deleted only after the patched upload and rename succeed), *Keep both*, or *Download patched .fit only*.
+            - Modes: *Download only* (default), *Keep both*, or *Replace original* (replaces the ride with the verified patched copy; if Garmin rejects the upload as a duplicate, the original is removed first, and if the patched upload then fails the original is restored automatically or downloaded as a backup).
             - Offline Patcher tab patches local `.fit`/`.zip` files entirely in the browser.
             - Native Garmin files are never patched.
             - No servers, no accounts, no analytics, no AI. See [PRIVACY.md](https://github.com/vkrv/garmin-zwift-patcher/blob/main/PRIVACY.md).

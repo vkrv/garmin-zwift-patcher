@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Garmin Zwift Patcher",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Make Zwift & virtual rides count toward Garmin Connect badges and challenges — in two clicks, 100% locally in your browser.",
   "permissions": [
     "storage",

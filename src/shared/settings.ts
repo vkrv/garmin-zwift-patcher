@@ -30,13 +30,21 @@ function area(): StorageArea | null {
 
 let memoryFallback: Settings = { ...DEFAULT_SETTINGS };
 
+function normalizeMode(mode: unknown): PatchMode {
+  return mode === 'replace' || mode === 'keep' ? mode : 'download';
+}
+
+function normalizeSettings(s: Settings & { mode?: unknown }): Settings {
+  return { ...s, mode: normalizeMode(s.mode) };
+}
+
 export async function loadSettings(): Promise<Settings> {
   const a = area();
   if (!a) return { ...memoryFallback };
   try {
     const res = await a.get(KEY);
-    const s = res[KEY] as Partial<Settings> | undefined;
-    return { ...DEFAULT_SETTINGS, ...(s ?? {}) };
+    const s = res[KEY] as (Partial<Settings> & { mode?: unknown }) | undefined;
+    return normalizeSettings({ ...DEFAULT_SETTINGS, ...(s ?? {}) });
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -44,7 +52,7 @@ export async function loadSettings(): Promise<Settings> {
 
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
   const current = await loadSettings();
-  const next = { ...current, ...patch };
+  const next = normalizeSettings({ ...current, ...patch });
   const a = area();
   if (!a) memoryFallback = next;
   else await a.set({ [KEY]: next });
@@ -56,7 +64,7 @@ export function onSettingsChanged(cb: (s: Settings) => void): void {
     chrome?: { storage?: { onChanged?: { addListener(fn: (changes: Record<string, { newValue?: unknown }>, area: string) => void): void } } };
   };
   g.chrome?.storage?.onChanged?.addListener((changes, areaName) => {
-    if (areaName === 'local' && changes[KEY]) cb({ ...DEFAULT_SETTINGS, ...((changes[KEY].newValue as Partial<Settings>) ?? {}) });
+    if (areaName === 'local' && changes[KEY]) cb(normalizeSettings({ ...DEFAULT_SETTINGS, ...((changes[KEY].newValue as Partial<Settings>) ?? {}) }));
   });
 }
 

@@ -34,7 +34,7 @@ No data is ever sent to the developer or to any third party.
 The extension stores only your chosen settings, locally in your browser (`chrome.storage.local` / `browser.storage.local`):
 
 - your target Garmin device profile: product ID, serial (unit) number, software (firmware) version, and an optional label,
-- your preferred patch mode (Replace original, Keep both, or Download patched .fit only).
+- your preferred patch mode (Replace original, Keep both, or Download only).
 
 This data never leaves your browser. You can remove it at any time by clearing the extension's storage or uninstalling the extension.
 

@@ -28,7 +28,7 @@ button.primary[disabled] { opacity: .5; cursor: not-allowed; }
 .mode-warn:has(input:checked) { background: #fff4ed; }
 .mode-text { display: flex; flex-direction: column; min-width: 0; }
 .mode-title { font-weight: 700; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
-.mode-sub { font-size: 12px; color: #667085; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mode-sub { font-size: 12px; color: #667085; overflow-wrap: anywhere; word-break: break-word; }
 .mode-sub.warn { color: #b54708; }
 .pill { display: inline-block; font-size: 10.5px; font-weight: 700; line-height: 1; padding: 3px 6px; border-radius: 999px; white-space: nowrap; }
 .pill-warn { background: #fef0c7; color: #93370d; border: 1px solid #f7d58a; }
@@ -37,19 +37,25 @@ button.primary[disabled] { opacity: .5; cursor: not-allowed; }
 .list:empty::after { content: "Click “Scan recent rides” to find Zwift rides."; color: #667085; }
 .activity { display: grid; grid-template-columns: 20px 1fr; padding: 5px 0; border-bottom: 1px solid #f0f2f6; }
 .activity .meta { grid-column: 2; font-size: 12px; }
+.ride-status { display: block; grid-column: 2; margin-top: 2px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
+.ride-status:empty { display: none; }
+.ride-status.working { color: #0b4f96; }
+.ride-status.ok { color: #067647; }
+.ride-status.warn { color: #b54708; }
+.ride-status.error { color: #b42318; }
 .actions { margin-bottom: 4px; }
 .hint { font-size: 12px; color: #667085; }
 .hint:empty { display: none; }
 
 /* Status / error banners */
-.status { margin: 6px 0; font-size: 12.5px; }
+.status { margin: 6px 0; font-size: 12.5px; overflow-wrap: anywhere; word-break: break-word; }
 .status:empty { display: none; }
 .status.muted { color: #667085; }
 .status.ok { color: #067647; }
 .status.error { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; border-left: 4px solid #d92d20; border-radius: 6px; padding: 7px 10px; font-weight: 600; }
 
 .results { list-style: none; padding: 0; }
-.results li { padding: 4px 0; border-bottom: 1px solid #f0f2f6; }
+.results li { padding: 4px 0; border-bottom: 1px solid #f0f2f6; overflow-wrap: anywhere; word-break: break-word; }
 .results li.failed, .results li.partial { color: #b42318; }
 .results li.replaced, .results li.kept-both, .results li.downloaded { color: #067647; }
 .results li.skipped { color: #b54708; }

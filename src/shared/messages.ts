@@ -4,12 +4,13 @@ import type { StoredProfile } from './settings';
 
 export type ContentRequest =
   | { type: 'gzp:list'; limit: number }
-  | { type: 'gzp:process'; ids: number[]; mode: PatchMode }
+  | { type: 'gzp:process'; ids: number[]; mode: PatchMode; runId?: string }
   | { type: 'gzp:detect' }
   | { type: 'gzp:ping' };
 
-export interface SerializedResult extends Omit<PipelineResult, 'patchedBytes'> {
+export interface SerializedResult extends Omit<PipelineResult, 'patchedBytes' | 'backupBytes'> {
   patchedBytes?: number[];
+  backupBytes?: number[];
 }
 
 export interface ContentResponse {
@@ -20,3 +21,5 @@ export interface ContentResponse {
   profile?: StoredProfile;
   sourceActivityName?: string;
 }
+
+export type { RunProgress } from './progress';
