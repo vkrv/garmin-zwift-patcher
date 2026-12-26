@@ -47,12 +47,26 @@ byte-for-byte identical to the Python output.
 
 ## Install
 
+Download the latest release zips directly (or browse all versions on the [Releases page](https://github.com/vkrv/garmin-zwift-patcher/releases/latest)):
+
+- **Chrome / Edge / Brave:** [Download `garmin-zwift-patcher-chrome.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-chrome.zip)
+- **Firefox:** [Download `garmin-zwift-patcher-firefox.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-firefox.zip)
+
 ### Chrome / Edge / Brave (from release zip)
 
-1. Download `garmin-zwift-patcher-chrome.zip` and unzip it to a folder.
+1. Download [`garmin-zwift-patcher-chrome.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-chrome.zip) and unzip it to a folder.
 2. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`).
 3. Enable **Developer mode**.
 4. Click **Load unpacked** and select the unzipped folder.
+
+### Firefox
+
+1. Download [`garmin-zwift-patcher-firefox.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-firefox.zip).
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and select the downloaded `garmin-zwift-patcher-firefox.zip`
+   (or `dist/firefox/manifest.json` if built from source).
+4. Temporary add-ons are removed when Firefox restarts. Permanent installation requires the
+   add-on to be signed by Mozilla (or installed from Firefox Add-ons once listed).
 
 ### From source
 
@@ -62,14 +76,6 @@ npm run build
 ```
 
 Then load `dist/chrome/` unpacked (or `dist/firefox/` in Firefox).
-
-### Firefox
-
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on…** and select `release/garmin-zwift-patcher-firefox.zip`
-   (or `dist/firefox/manifest.json`).
-3. Temporary add-ons are removed when Firefox restarts. Permanent installation requires the
-   add-on to be signed by Mozilla (submit the zip to addons.mozilla.org).
 
 ## Usage
 
