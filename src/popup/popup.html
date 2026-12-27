@@ -54,7 +54,12 @@
               </span>
             </label>
           </fieldset>
-          <div id="activity-list" class="list"></div>
+          <div id="scan-tabs" class="scan-tabs hidden" role="tablist" aria-label="Scanned rides">
+            <button type="button" role="tab" data-scan-tab="needs" class="active" aria-selected="true">Needs patching (0)</button>
+            <button type="button" role="tab" data-scan-tab="skipped" aria-selected="false">No patch needed (0)</button>
+          </div>
+          <div id="activity-list" class="list" role="tabpanel"></div>
+          <div id="skipped-list" class="list skipped-list hidden" role="tabpanel"></div>
           <div class="row actions">
             <button id="patch-selected" class="primary" disabled>Patch selected</button>
             <span id="patch-hint" class="hint">Click “Scan recent rides” to find Zwift rides</span>

@@ -1,4 +1,5 @@
 import { GarminClient, isZwiftCandidate, type ActivitySummary } from '../garmin/api';
+import { classifyScannedActivities, type ScanClassification, type SkippedActivity } from '../garmin/scan';
 import { detectDeviceFromGarmin } from '../garmin/detect';
 import { processActivity, type PatchMode, type PipelineProgress, type PipelineResult } from '../garmin/pipeline';
 import { describeProfile, loadSettings, onSettingsChanged, saveSettings, type Settings } from '../shared/settings';
@@ -14,10 +15,11 @@ const HOST_ID = 'gzp-host';
 
 // ---------------- data helpers ----------------
 
-async function listCandidates(limit: number): Promise<ActivitySummary[]> {
+/** Scan recent activities and split them into rides that need patching and rides that do not. */
+async function scanActivities(limit: number): Promise<ScanClassification & { scanned: number }> {
   const all = await client.listActivities(0, limit);
   recentCache = all;
-  return all.filter(isZwiftCandidate);
+  return { ...classifyScannedActivities(all, isZwiftCandidate), scanned: all.length };
 }
 
 const detailCache = new Map<number, Promise<ActivitySummary>>();
@@ -165,8 +167,10 @@ async function handleMessage(msg: ContentRequest): Promise<ContentResponse> {
   switch (msg.type) {
     case 'gzp:ping':
       return { ok: true };
-    case 'gzp:list':
-      return { ok: true, activities: await listCandidates(msg.limit || 50) };
+    case 'gzp:list': {
+      const scan = await scanActivities(msg.limit || 50);
+      return { ok: true, activities: scan.needsPatching, skipped: scan.skipped, scanned: scan.scanned };
+    }
     case 'gzp:detect': {
       const d = await detectDeviceFromGarmin(client);
       settings = await saveSettings({ profile: d.profile });
@@ -289,6 +293,22 @@ const CSS = `
   li.replaced, li.kept-both, li.downloaded { color: #067647; }
   li.skipped { color: #b54708; }
   .profile { background: #f5f8fc; border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+  .scan-tabs { display: flex; gap: 2px; background: #e9edf3; border-radius: 8px; padding: 3px; margin: 8px 0 4px; }
+  .scan-tabs[hidden], .list[hidden], .row[hidden] { display: none; }
+  .scan-tabs button { flex: 1; min-width: 0; border: 0; background: none; border-radius: 6px; padding: 6px 4px; cursor: pointer;
+    font: inherit; font-weight: 600; font-size: 12.5px; color: #475467; overflow-wrap: anywhere; word-break: break-word; }
+  .scan-tabs button.active { background: #fff; color: #0b6bcb; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+  .scan-tabs button:focus-visible { outline: 2px solid #0b6bcb; outline-offset: 1px; }
+  .skipped { display: block; padding: 6px 0; border-bottom: 1px solid #f0f2f6; }
+  .skipped .name { display: block; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
+  .skipped .meta { display: block; color: #667085; font-size: 12px; overflow-wrap: anywhere; word-break: break-word; }
+  .skip-reason { display: inline-block; max-width: 100%; box-sizing: border-box; margin-top: 4px; padding: 2px 8px; border-radius: 999px;
+    background: #f2f4f7; color: #475467; border: 1px solid #e3e7ee; font-size: 11.5px; font-weight: 600; line-height: 1.35;
+    overflow-wrap: anywhere; word-break: break-word; }
+  .skip-reason.garmin { background: #ecfdf3; color: #067647; border-color: #abefc6; }
+  .activity > span:not(.meta):not(.ride-status) { overflow-wrap: anywhere; word-break: break-word; }
+  .all-set { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: #ecfdf3; color: #067647; border: 1px solid #abefc6; font-weight: 600;
+    overflow-wrap: anywhere; word-break: break-word; }
 `;
 
 let shadow: ShadowRoot | null = null;
@@ -378,9 +398,17 @@ async function openPanel(singleIds: number[] | null) {
   // The ONE status/error area for this panel.
   const status = el('div', { class: 'status muted' });
   const list = el('div', { class: 'list' });
+  // Two-tab switcher shown after a multi-ride scan: rides to patch vs. rides that need no patch.
+  const needsTab = el('button', { class: 'active', text: 'Needs patching (0)', attrs: { type: 'button', role: 'tab', 'aria-selected': 'true' } });
+  const skippedTab = el('button', { text: 'No patch needed (0)', attrs: { type: 'button', role: 'tab', 'aria-selected': 'false' } });
+  const scanTabs = el('div', { class: 'scan-tabs', attrs: { role: 'tablist', 'aria-label': 'Scanned rides' } }, needsTab, skippedTab);
+  scanTabs.hidden = true;
+  const skippedList = el('div', { class: 'list skipped-list', attrs: { role: 'tabpanel' } });
+  skippedList.hidden = true;
   const go = el('button', { class: 'primary go', text: single ? 'Patch this ride' : 'Patch selected' }) as HTMLButtonElement;
   go.disabled = true;
   const hint = el('span', { class: 'hint' });
+  const actions = el('div', { class: 'row actions' }, go, hint);
   const progress = el('div', { class: 'status muted progress', attrs: { role: 'status', 'aria-live': 'polite' } });
   const results = el('ul', { class: 'results' });
 
@@ -388,12 +416,16 @@ async function openPanel(singleIds: number[] | null) {
     'div',
     { class: 'panel' },
     el('header', {}, el('h2', { text: single ? 'Patch this ride' : 'Patch Zwift rides' }), close),
-    el('div', { class: 'body' }, profileBox, noProfile, modes, el('div', { class: 'row' }, scanBtn), status, list, el('div', { class: 'row' }, go, hint), progress, results),
+    el('div', { class: 'body' }, profileBox, noProfile, modes, el('div', { class: 'row' }, scanBtn), status, scanTabs, list, skippedList, actions, progress, results),
   );
   root.appendChild(panel);
   close.addEventListener('click', () => panel.remove());
 
   let items: ActivitySummary[] = [];
+  let skippedItems: SkippedActivity[] = [];
+  let scannedCount = 0;
+  let hasScanned = false;
+  let activeScanTab: 'needs' | 'skipped' = 'needs';
   let singleNative = false;
   let loadFailed = false;
   let busy = false;
@@ -421,6 +453,49 @@ async function openPanel(singleIds: number[] | null) {
     go.title = reason;
   };
 
+  const renderSkipped = () => {
+    if (!skippedItems.length) {
+      setChildren(skippedList, el('p', { class: 'muted', text: 'Every scanned ride needs patching.' }));
+      return;
+    }
+    setChildren(
+      skippedList,
+      ...skippedItems.map((sk) =>
+        el(
+          'div',
+          { class: 'skipped' },
+          el('span', { class: 'name', text: String(sk.activity.activityName ?? '') || '(untitled activity)' }),
+          el('span', { class: 'meta', text: rideMeta(sk.activity) }),
+          el('span', { class: sk.reasonCode.startsWith('already-garmin') || sk.reasonCode.startsWith('garmin-') ? 'skip-reason garmin' : 'skip-reason', text: sk.reason }),
+        ),
+      ),
+    );
+  };
+
+  const applyScanTab = () => {
+    const showSkipped = !single && hasScanned && activeScanTab === 'skipped';
+    scanTabs.hidden = single || !hasScanned;
+    needsTab.classList.toggle('active', !showSkipped);
+    skippedTab.classList.toggle('active', showSkipped);
+    needsTab.setAttribute('aria-selected', String(!showSkipped));
+    skippedTab.setAttribute('aria-selected', String(showSkipped));
+    needsTab.textContent = 'Needs patching (' + items.length + ')';
+    skippedTab.textContent = 'No patch needed (' + skippedItems.length + ')';
+    list.hidden = showSkipped;
+    skippedList.hidden = !showSkipped;
+    // The patch action belongs to the "Needs patching" tab only.
+    actions.hidden = showSkipped;
+  };
+
+  needsTab.addEventListener('click', () => {
+    activeScanTab = 'needs';
+    applyScanTab();
+  });
+  skippedTab.addEventListener('click', () => {
+    activeScanTab = 'skipped';
+    applyScanTab();
+  });
+
   const renderList = () => {
     if (single) {
       const a = items[0];
@@ -444,7 +519,15 @@ async function openPanel(singleIds: number[] | null) {
       );
       setChildren(list, card);
     } else if (!items.length) {
-      setChildren(list, el('p', { class: 'muted', text: 'No Zwift / virtual rides found.' }));
+      if (skippedItems.length) {
+        setChildren(
+          list,
+          el('p', { class: 'all-set', text: 'All scanned rides are already set' }),
+          el('p', { class: 'muted', text: 'Open “No patch needed (' + skippedItems.length + ')” to see why each ride was skipped.' }),
+        );
+      } else {
+        setChildren(list, el('p', { class: 'muted', text: 'No Zwift / virtual rides found.' }));
+      }
     } else {
       setChildren(
         list,
@@ -455,6 +538,10 @@ async function openPanel(singleIds: number[] | null) {
           return el('label', { class: 'activity' }, cb, el('span', { text: String(a.activityName ?? '') }), el('span', { class: 'meta', text: rideMeta(a) }), rideStatus(a));
         }),
       );
+    }
+    if (!single) {
+      renderSkipped();
+      applyScanTab();
     }
     refreshGo();
   };
@@ -467,15 +554,28 @@ async function openPanel(singleIds: number[] | null) {
         items = [];
         for (const id of singleIds) items.push(await findActivity(id));
       } else {
-        items = await listCandidates(50);
+        const result = await scanActivities(50);
+        items = result.needsPatching;
+        skippedItems = result.skipped;
+        scannedCount = result.scanned;
+        hasScanned = true;
+        activeScanTab = 'needs';
       }
       renderList();
       if (single) setStatus(status, '');
-      else setStatus(status, items.length + ' ride' + (items.length === 1 ? '' : 's'));
+      else
+        setStatus(
+          status,
+          'Scanned ' + scannedCount + ' · ' + items.length + ' need' + (items.length === 1 ? 's' : '') + ' patching · ' + skippedItems.length + ' no patch needed',
+        );
     } catch (e) {
       loadFailed = true;
       items = [];
+      skippedItems = [];
+      hasScanned = false;
       list.replaceChildren();
+      skippedList.replaceChildren();
+      applyScanTab();
       setStatus(status, e instanceof Error ? e.message : String(e), 'error');
       refreshGo();
     }

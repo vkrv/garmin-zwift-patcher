@@ -11,7 +11,8 @@ export interface ActivitySummary {
   startTimeLocal?: string;
   distance?: number;
   duration?: number;
-  activityType?: { typeKey?: string; typeId?: number } | null;
+  activityType?: { typeKey?: string; typeId?: number; parentTypeId?: number } | null;
+  manualActivity?: boolean | null;
   manufacturer?: string | null;
   deviceId?: number | null;
   [key: string]: unknown;

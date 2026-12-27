@@ -6,7 +6,7 @@ import { profileFromReferenceFile } from '../garmin/detect';
 import type { ActivitySummary } from '../garmin/api';
 import { describeProfile, loadSettings, saveSettings, type PatchMode, type Settings, type StoredProfile } from '../shared/settings';
 import { downloadBytes, el, formatDistance, formatDuration, readFileBytes, setChildren, setStatus } from '../shared/dom';
-import type { ContentRequest, ContentResponse } from '../shared/messages';
+import type { ContentRequest, ContentResponse, SkippedActivity } from '../shared/messages';
 import { finalStatusLabel, isBadStatus, isRunProgress, newRunId, summaryLabel, type RunProgress } from '../shared/progress';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -14,7 +14,10 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 let settings: Settings;
 let garminTabId: number | null = null;
 let activities: ActivitySummary[] = [];
+let skipped: SkippedActivity[] = [];
+let scannedCount = 0;
 let scanned = false;
+let activeScanTab: 'needs' | 'skipped' = 'needs';
 /** Run id of the patch run started from this popup, while it is running. */
 let activeRunId: string | null = null;
 
@@ -103,11 +106,76 @@ function selectedMode(): PatchMode {
 
 // ---------- Garmin Connect tab ----------
 
+function isGarminReason(code: SkippedActivity['reasonCode']): boolean {
+  return code === 'already-garmin' || code === 'garmin-copy-of-candidate' || code === 'garmin-activity-same-time';
+}
+
+function renderSkipped() {
+  const list = $('#skipped-list');
+  if (!skipped.length) {
+    setChildren(list, el('p', { class: 'muted', text: 'Every scanned ride needs patching.' }));
+    return;
+  }
+  setChildren(
+    list,
+    ...skipped.map((sk) =>
+      el(
+        'div',
+        { class: 'skipped' },
+        el('span', { class: 'title', text: String(sk.activity.activityName ?? '') || '(untitled activity)' }),
+        el('span', {
+          class: 'meta muted',
+          text: [String(sk.activity.startTimeLocal ?? ''), formatDistance(sk.activity.distance), formatDuration(sk.activity.duration), '#' + sk.activity.activityId]
+            .filter(Boolean)
+            .join(' · '),
+        }),
+        el('span', { class: isGarminReason(sk.reasonCode) ? 'skip-reason garmin' : 'skip-reason', text: sk.reason }),
+      ),
+    ),
+  );
+}
+
+/** Show the scan tabs after a scan and switch between "Needs patching" and "No patch needed". */
+function applyScanTab() {
+  const tabs = $('#scan-tabs');
+  const showSkipped = scanned && activeScanTab === 'skipped';
+  tabs.classList.toggle('hidden', !scanned);
+  tabs.querySelectorAll<HTMLButtonElement>('button[data-scan-tab]').forEach((b) => {
+    const active = (b.dataset.scanTab === 'skipped') === showSkipped;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', String(active));
+    b.textContent =
+      b.dataset.scanTab === 'skipped' ? 'No patch needed (' + skipped.length + ')' : 'Needs patching (' + activities.length + ')';
+  });
+  $('#activity-list').classList.toggle('hidden', showSkipped);
+  $('#skipped-list').classList.toggle('hidden', !showSkipped);
+  // The patch action belongs to the "Needs patching" tab only.
+  const actions = document.querySelector<HTMLElement>('#garmin-panel .row.actions');
+  if (actions) actions.classList.toggle('hidden', showSkipped);
+}
+
+function setupScanTabs() {
+  $('#scan-tabs').querySelectorAll<HTMLButtonElement>('button[data-scan-tab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      activeScanTab = b.dataset.scanTab === 'skipped' ? 'skipped' : 'needs';
+      applyScanTab();
+    });
+  });
+}
+
 function renderActivities() {
   const list = $('#activity-list');
   rideRows.clear();
   if (!activities.length) {
-    setChildren(list, el('p', { class: 'muted', text: 'No Zwift / virtual rides found in the scanned activities.' }));
+    if (skipped.length) {
+      setChildren(
+        list,
+        el('p', { class: 'all-set', text: 'All scanned rides are already set' }),
+        el('p', { class: 'muted', text: 'Open “No patch needed (' + skipped.length + ')” to see why each ride was skipped.' }),
+      );
+    } else {
+      setChildren(list, el('p', { class: 'muted', text: 'No Zwift / virtual rides found in the scanned activities.' }));
+    }
   } else {
     setChildren(
       list,
@@ -131,6 +199,8 @@ function renderActivities() {
       }),
     );
   }
+  renderSkipped();
+  applyScanTab();
   updatePatchButton();
 }
 
@@ -169,9 +239,16 @@ async function scan() {
     const res = await sendToGarmin<ContentResponse>({ type: 'gzp:list', limit });
     if (!res.ok) throw new Error(res.error);
     activities = (res.activities ?? []) as ActivitySummary[];
+    skipped = (res.skipped ?? []) as SkippedActivity[];
+    scannedCount = typeof res.scanned === 'number' ? res.scanned : activities.length + skipped.length;
     scanned = true;
+    activeScanTab = 'needs';
     renderActivities();
-    setStatus(status, `${activities.length} candidate ride${activities.length === 1 ? '' : 's'} found`, activities.length ? 'ok' : 'muted');
+    setStatus(
+      status,
+      'Scanned ' + scannedCount + ' · ' + activities.length + ' need' + (activities.length === 1 ? 's' : '') + ' patching · ' + skipped.length + ' no patch needed',
+      activities.length ? 'ok' : 'muted',
+    );
   } catch (e) {
     setStatus(status, e instanceof Error ? e.message : String(e), 'error');
     updatePatchButton();
@@ -401,6 +478,7 @@ async function init() {
   ext.runtime?.onMessage?.addListener((msg) => onRunProgress(msg));
   settings = await loadSettings();
   setupTabs();
+  setupScanTabs();
   setupMethodTabs();
   setupPresets();
   setProfileSummary();

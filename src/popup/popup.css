@@ -35,6 +35,20 @@ button.primary[disabled] { opacity: .5; cursor: not-allowed; }
 
 .list { background: #fff; border: 1px solid #e3e7ee; border-radius: 6px; max-height: 200px; overflow: auto; padding: 4px 8px; }
 .list:empty::after { content: "Click “Scan recent rides” to find Zwift rides."; color: #667085; }
+.skipped-list:empty::after { content: none; }
+
+/* Scan result tabs: rides to patch vs. rides that need no patch */
+.scan-tabs { display: flex; gap: 2px; background: #e9edf3; border-radius: 8px; padding: 3px; margin: 8px 0 6px; }
+.scan-tabs button { flex: 1; min-width: 0; border: 0; background: none; border-radius: 6px; padding: 6px 4px; cursor: pointer; font: inherit; font-weight: 600; font-size: 12.5px; color: #475467; overflow-wrap: anywhere; word-break: break-word; }
+.scan-tabs button.active { background: #fff; color: #0b6bcb; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+.scan-tabs button:focus-visible { outline: 2px solid #0b6bcb; outline-offset: 1px; }
+.activity .title { overflow-wrap: anywhere; word-break: break-word; }
+.skipped { display: block; padding: 5px 0; border-bottom: 1px solid #f0f2f6; }
+.skipped .title { display: block; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
+.skipped .meta { display: block; font-size: 12px; overflow-wrap: anywhere; word-break: break-word; }
+.skip-reason { display: inline-block; max-width: 100%; box-sizing: border-box; margin-top: 3px; padding: 2px 8px; border-radius: 999px; background: #f2f4f7; color: #475467; border: 1px solid #e3e7ee; font-size: 11.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
+.skip-reason.garmin { background: #ecfdf3; color: #067647; border-color: #abefc6; }
+.all-set { margin: 6px 0; padding: 7px 9px; border-radius: 6px; background: #ecfdf3; color: #067647; border: 1px solid #abefc6; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
 .activity { display: grid; grid-template-columns: 20px 1fr; padding: 5px 0; border-bottom: 1px solid #f0f2f6; }
 .activity .meta { grid-column: 2; font-size: 12px; }
 .ride-status { display: block; grid-column: 2; margin-top: 2px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
