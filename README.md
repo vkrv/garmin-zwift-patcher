@@ -52,7 +52,14 @@ byte-for-byte identical to the Python output.
 
 ## Install
 
-Download the latest release zips directly (or browse all versions on the [Releases page](https://github.com/vkrv/garmin-zwift-patcher/releases/latest)):
+The easiest way is to install it straight from the store:
+
+- **Chrome / Edge / Brave:** **[Get it on the Chrome Web Store](https://chromewebstore.google.com/detail/garmin-zwift-patcher/amlmnlpifimnjlcajidfeioabknenffa)**
+- **Firefox:** **[Get it on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/garmin-zwift-patcher/)**
+
+### Manual install (optional)
+
+Prefer to do it yourself? Download the latest release zips directly (or browse all versions on the [Releases page](https://github.com/vkrv/garmin-zwift-patcher/releases/latest)):
 
 - **Chrome / Edge / Brave:** [Download `garmin-zwift-patcher-chrome.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-chrome.zip)
 - **Firefox:** [Download `garmin-zwift-patcher-firefox.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-firefox.zip)
@@ -64,14 +71,14 @@ Download the latest release zips directly (or browse all versions on the [Releas
 3. Enable **Developer mode**.
 4. Click **Load unpacked** and select the unzipped folder.
 
-### Firefox
+### Firefox (from release zip)
 
 1. Download [`garmin-zwift-patcher-firefox.zip`](https://github.com/vkrv/garmin-zwift-patcher/releases/latest/download/garmin-zwift-patcher-firefox.zip).
 2. Open `about:debugging#/runtime/this-firefox`.
 3. Click **Load Temporary Add-on…** and select the downloaded `garmin-zwift-patcher-firefox.zip`
    (or `dist/firefox/manifest.json` if built from source).
-4. Temporary add-ons are removed when Firefox restarts. Permanent installation requires the
-   add-on to be signed by Mozilla (or installed from Firefox Add-ons once listed).
+4. Temporary add-ons are removed when Firefox restarts. For a permanent installation, use
+   [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/garmin-zwift-patcher/).
 
 ### From source
 
@@ -152,6 +159,17 @@ manifests/          Chrome and Firefox MV3 manifests
 scripts/            esbuild build, icon generator, zip packager
 tests/              Vitest tests with synthetic FIT fixtures
 ```
+
+## FAQ
+
+**Why don't Zwift rides count for Garmin badges?**
+Zwift writes itself as the device (`file_id.manufacturer = 260`) in the `.fit` file, and Garmin only counts rides recorded on a Garmin device. A bit annoying, I know!
+
+**Does it touch my ride data or login?**
+Nope. It only updates the device metadata (manufacturer, product, serial, firmware). Your GPS, power, heart rate, laps, and file length stay the same, and the checksums are recalculated. It runs 100% locally in your browser using your existing Garmin Connect session — no server, no tracking.
+
+**What's the safest way to try it?**
+Leave it on **Download only** (the default) — it just saves the patched `.fit` file without touching your Garmin Connect account.
 
 ## Disclaimer
 
